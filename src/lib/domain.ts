@@ -6,6 +6,7 @@ export const GROUP_LABELS = { size: "Size", sugar: "Mức đường", ice: "Mứ
 export type OptionGroup = keyof typeof GROUP_LABELS;
 export type Options = Partial<Record<OptionGroup, string>>;
 export type Role = "OWNER" | "STAFF";
+export type OrderSource = "MENU" | "CUSTOMER_CHAT" | "SELLER_CHAT";
 
 export const STATUSES = {
   PENDING_CONFIRMATION: { label: "Chờ quán xác nhận", color: "amber" },
@@ -54,6 +55,7 @@ export interface Order {
   customerName: string;
   note: string;
   status: OrderStatus;
+  source: OrderSource;
   total: number;
   version: number;
   reason: string | null;

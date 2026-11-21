@@ -1,10 +1,14 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import type { Options } from "../lib/domain";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 export const role = pgEnum("seller_role", ["OWNER", "STAFF"]);
 export const status = pgEnum("order_status", ["PENDING_CONFIRMATION", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]);
+export const channel = pgEnum("conversation_channel", ["CUSTOMER", "SELLER"]);
+export const messageRole = pgEnum("chat_message_role", ["USER", "ASSISTANT"]);
+export const orderSource = pgEnum("order_source", ["MENU", "CUSTOMER_CHAT", "SELLER_CHAT"]);
+export const promotionType = pgEnum("promotion_type", ["FIXED", "PERCENT"]);
 
 export const stores = pgTable("stores", {
   id: uuid().defaultRandom().primaryKey(),
@@ -64,22 +68,89 @@ export const productOptions = pgTable("product_options", {
   extra: integer().default(0).notNull(),
   position: integer().notNull(),
 }, t => [unique().on(t.groupId, t.code), check("option_extra_nonnegative", sql`${t.extra} >= 0`)]);
+export const conversations = pgTable("conversations", {
+  id: uuid().defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id),
+  channel: channel().notNull(),
+  guestHash: text("guest_hash").references(() => guestSessions.hash),
+  sellerId: uuid("seller_id").references(() => users.id),
+  createdAt: created(),
+}, t => [
+  unique().on(t.storeId, t.guestHash), unique().on(t.storeId, t.sellerId),
+  check("conversation_actor", sql`(${t.channel} = 'CUSTOMER' and ${t.guestHash} is not null and ${t.sellerId} is null) or
+    (${t.channel} = 'SELLER' and ${t.sellerId} is not null and ${t.guestHash} is null)`),
+]);
+export const messages = pgTable("messages", {
+  id: uuid().defaultRandom().primaryKey(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id),
+  role: messageRole().notNull(),
+  content: text().notNull(),
+  createdAt: created(),
+}, t => [index().on(t.conversationId, t.createdAt, t.id)]);
+export const agentRuns = pgTable("agent_runs", {
+  id: uuid().defaultRandom().primaryKey(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id),
+  requestId: uuid("request_id").notNull().unique(),
+  actorKind: channel("actor_kind").notNull(),
+  model: text().notNull(),
+  state: text().default("RUNNING").notNull(),
+  tokensIn: integer("tokens_in").default(0).notNull(),
+  tokensOut: integer("tokens_out").default(0).notNull(),
+  reservedTokens: integer("reserved_tokens").default(0).notNull(),
+  elapsedMs: integer("elapsed_ms"),
+  createdAt: created(),
+}, t => [index().on(t.createdAt), index().on(t.conversationId, t.createdAt),
+  uniqueIndex("agent_runs_one_active_per_conversation").on(t.conversationId).where(sql`${t.state} = 'RUNNING'`)]);
+export const agentActions = pgTable("agent_actions", {
+  id: uuid().defaultRandom().primaryKey(),
+  runId: uuid("run_id").notNull().references(() => agentRuns.id),
+  toolCallId: text("tool_call_id").notNull(),
+  tool: text().notNull(),
+  inputRedacted: jsonb("input_redacted").$type<Record<string, unknown>>().notNull(),
+  resultStatus: text("result_status").notNull(),
+  elapsedMs: integer("elapsed_ms").notNull(),
+  createdAt: created(),
+}, t => [unique().on(t.runId, t.toolCallId), index().on(t.runId, t.createdAt)]);
+export const promotions = pgTable("promotions", {
+  id: uuid().defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id),
+  code: text().notNull(),
+  type: promotionType().notNull(),
+  value: integer().notNull(),
+  minSpend: integer("min_spend").default(0).notNull(),
+  startAt: timestamp("start_at", { withTimezone: true }).notNull(),
+  endAt: timestamp("end_at", { withTimezone: true }).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+}, t => [unique().on(t.storeId, t.code), check("promotion_valid", sql`${t.value} > 0 and ${t.minSpend} >= 0 and
+  ${t.startAt} < ${t.endAt} and (${t.type} <> 'PERCENT' or ${t.value} <= 100)`)]);
 export const orders = pgTable("orders", {
   id: uuid().defaultRandom().primaryKey(),
   storeId: uuid("store_id").notNull().references(() => stores.id),
-  guestHash: text("guest_hash").notNull().references(() => guestSessions.hash),
+  guestHash: text("guest_hash").references(() => guestSessions.hash),
+  conversationId: uuid("conversation_id").references(() => conversations.id),
+  source: orderSource().default("MENU").notNull(),
   code: text().notNull(),
   requestKey: uuid("request_key").notNull(),
   requestHash: text("request_hash").notNull(),
   customerName: text("customer_name").notNull(),
   note: text().default("").notNull(),
   status: status().default("PENDING_CONFIRMATION").notNull(),
+  subtotal: integer().default(0).notNull(),
+  discount: integer().default(0).notNull(),
+  promotionCode: text("promotion_code"),
   total: integer().notNull(),
   version: integer().default(1).notNull(),
   reason: text(),
   createdAt: created(),
 }, t => [unique().on(t.storeId, t.code), unique().on(t.guestHash, t.requestKey),
-  index().on(t.storeId, t.status, t.createdAt), check("order_total_nonnegative", sql`${t.total} >= 0`)]);
+  index().on(t.storeId, t.status, t.createdAt), index().on(t.conversationId, t.createdAt),
+  uniqueIndex("orders_one_pending_per_conversation").on(t.conversationId).where(sql`${t.status} = 'PENDING_CONFIRMATION'`),
+  check("order_total_nonnegative", sql`${t.total} >= 0`),
+  check("order_pricing", sql`${t.discount} >= 0 and ${t.subtotal} = ${t.total} + ${t.discount}`),
+  check("order_source_actor", sql`(${t.source} = 'MENU' and ${t.guestHash} is not null and ${t.conversationId} is null) or
+    (${t.source} = 'CUSTOMER_CHAT' and ${t.guestHash} is not null and ${t.conversationId} is not null) or
+    (${t.source} = 'SELLER_CHAT' and ${t.guestHash} is null and ${t.conversationId} is not null)`),
+]);
 export const orderItems = pgTable("order_items", {
   id: uuid().defaultRandom().primaryKey(),
   position: integer().notNull(),

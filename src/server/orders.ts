@@ -53,8 +53,8 @@ export async function quoteCart(slug: string, items: CartItem[]) {
 }
 
 function pack(row: typeof orders.$inferSelect, items: OrderLine[]): Order {
-  const { id, code, customerName, note, status, total, version, reason, createdAt } = row;
-  return { id, code, customerName, note, status, total, version, reason, createdAt: createdAt.toISOString(), items };
+  const { id, code, customerName, note, status, total, version, reason, createdAt, source } = row;
+  return { id, code, customerName, note, status, total, version, reason, createdAt: createdAt.toISOString(), items, source };
 }
 
 async function hydrate(rows: (typeof orders.$inferSelect)[], source: Database = db) {
@@ -91,7 +91,7 @@ export async function placeOrder(slug: string, guestHash: string, input: z.infer
     const [row] = await tx.insert(orders).values({
       storeId: store.id, guestHash, requestKey: input.requestKey, requestHash,
       code: `QH-${randomBytes(5).toString("hex").toUpperCase()}`,
-      customerName: input.customerName, note: input.note, total: quote.total,
+      customerName: input.customerName, note: input.note, total: quote.total, subtotal: quote.total,
     }).returning();
     await tx.insert(orderItems).values(quote.items.map((item, position) => ({ ...item, orderId: row.id, position })));
     await tx.insert(orderEvents).values({ orderId: row.id, status: row.status, version: row.version });
