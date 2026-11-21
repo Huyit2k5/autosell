@@ -1,4 +1,4 @@
-# Quán Hà · Website bán đồ uống mang đi
+# TwoChickens · Website bán đồ uống mang đi
 
 Khách đặt từ menu và nhận tại quầy. Người bán xử lý đơn, theo dõi pha chế, quản lý tồn và ghi nhận tiền mặt đã thu.
 
@@ -81,4 +81,4 @@ Sau khi build và chuẩn bị một cơ sở dữ liệu kiểm thử bằng `d
 
 ## Ảnh demo
 
-Bộ ảnh trong `public/drinks/` được tạo bằng ImageGen và chuyển sang WebP. Hai yêu cầu tạo ảnh gồm bộ ảnh studio dạng lưới 3 × 3 cho tám đồ uống Việt Nam trên nền pastel và ảnh bìa ngang với trà đào đá, matcha latte, nền vàng bơ cùng ánh sáng ban ngày. Các ảnh đại diện cho menu mẫu của Quán Hà.
+Bộ ảnh trong `public/drinks/` được tạo bằng ImageGen và chuyển sang WebP. Hai yêu cầu tạo ảnh gồm bộ ảnh studio dạng lưới 3 × 3 cho tám đồ uống Việt Nam trên nền pastel và ảnh bìa ngang với trà đào đá, matcha latte, nền vàng bơ cùng ánh sáng ban ngày. Các ảnh đại diện cho menu mẫu của TwoChickens.

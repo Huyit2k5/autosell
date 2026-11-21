@@ -1,5 +1,6 @@
 export const STORE_SLUG = "quan-ha";
-export const SHOP_PATH = "/shop/quan-ha";
+export const STORE_NAME = "TwoChickens";
+export const SHOP_PATH = `/shop/${STORE_SLUG}`;
 export const CATEGORIES = ["Trà sữa", "Trà trái cây", "Cà phê", "Matcha", "Nước ép"] as const;
 export const GROUP_LABELS = { size: "Size", sugar: "Mức đường", ice: "Mức đá" } as const;
 export type OptionGroup = keyof typeof GROUP_LABELS;

@@ -1,6 +1,6 @@
 import { loadEnvConfig } from "@next/env";
 import { and, eq } from "drizzle-orm";
-import type { Product } from "../src/lib/domain";
+import { STORE_NAME, STORE_SLUG, type Product } from "../src/lib/domain";
 
 loadEnvConfig(process.cwd());
 
@@ -35,8 +35,8 @@ async function main() {
     const accounts = await Promise.all(credentials.map(async ({ password, ...account }) => ({ ...account, email: account.email.toLowerCase(), passwordHash: await hashPassword(password) })));
     await db.transaction(async tx => {
       const storeValues = {
-        slug: "quan-ha", name: "Quán Hà",
-        address: process.env.STORE_ADDRESS || "Quầy nhận đồ Quán Hà (địa chỉ mẫu)",
+        slug: STORE_SLUG, name: STORE_NAME,
+        address: process.env.STORE_ADDRESS || `Quầy nhận đồ ${STORE_NAME} (địa chỉ mẫu)`,
         hours: process.env.STORE_HOURS || "08:00–21:00",
         accepting: serveDemo,
       };

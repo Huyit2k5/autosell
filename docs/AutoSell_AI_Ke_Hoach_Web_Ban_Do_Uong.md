@@ -1,6 +1,7 @@
 # Kế hoạch xây dựng website bán đồ uống AutoSell AI
 
-**Quán Hà** · Phiên bản 1.0 · 21/11/2026  
+**TwoChickens** · Phiên bản 1.0 · 21/11/2026
+
 Dành cho nhóm phát triển, thiết kế và kiểm thử. Dựa trên [Kế hoạch dự án AutoSell AI v2](./AutoSell_AI_Ke_Hoach_Du_An_v2.md).
 
 ## 1. Mục tiêu sản phẩm
@@ -78,7 +79,7 @@ Danh mục bản này tập trung vào đồ uống. Thông tin địa chỉ, gi
 - Đơn mới, hết hàng, thanh toán lỗi và có thể nhận đồ đều có nhãn chữ. Trạng thái dùng màu kèm văn bản. Hỗ trợ thao tác bàn phím, nhãn trường nhập rõ và thông báo lỗi ngay cạnh trường cần sửa.
 - Định dạng tiền theo `vi-VN`.
 
-### Bảng màu Quán Hà
+### Bảng màu TwoChickens
 
 Dùng nền **kem sáng**, thẻ **trắng** và các mảng **bạc hà**, **vàng chanh nhạt**, **cam đào nhạt** để tạo cảm giác tươi mát. Dùng xanh teal đậm cho nút chính và chữ xanh than cho nội dung. Hai giao diện dùng chung bảng màu để khách và người bán nhận ra cùng một trạng thái đơn.
 

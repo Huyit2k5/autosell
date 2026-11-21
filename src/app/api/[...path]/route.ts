@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { localDate } from "@/lib/domain";
+import { localDate, STORE_NAME } from "@/lib/domain";
 import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
 import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
@@ -113,7 +113,7 @@ async function route(request: NextRequest, { params }: Context) {
     if (error instanceof ZodError) return respond({ message: error.issues.find(issue => issue.code === "custom")?.message || "Vui lòng kiểm tra lại thông tin đã nhập." }, 422);
     const requestId = randomUUID();
     const failure = error as { name?: string; code?: string; cause?: { code?: string } };
-    console.error("Quán Hà API", { requestId, method: request.method, path: request.nextUrl.pathname, name: failure?.name, code: failure?.cause?.code ?? failure?.code });
+    console.error(`${STORE_NAME} API`, { requestId, method: request.method, path: request.nextUrl.pathname, name: failure?.name, code: failure?.cause?.code ?? failure?.code });
     return respond({ message: "Có lỗi xảy ra. Vui lòng thử lại.", requestId }, 500);
   }
 }

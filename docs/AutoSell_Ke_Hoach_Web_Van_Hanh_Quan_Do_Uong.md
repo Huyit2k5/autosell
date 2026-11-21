@@ -1,11 +1,11 @@
-# Kế hoạch vận hành website bán đồ uống Quán Hà
+# Kế hoạch vận hành website bán đồ uống TwoChickens
 
 **Phiên bản 1.0** · 21/11/2026  
 Bản kế hoạch triển khai giai đoạn website. Tham chiếu menu và giao diện trong [Kế hoạch website AutoSell AI](./AutoSell_AI_Ke_Hoach_Web_Ban_Do_Uong.md).
 
 ## 1. Mục tiêu và phạm vi
 
-Đưa Quán Hà lên web để khách tự chọn đồ uống trên điện thoại, gửi đơn cho quán xác nhận và nhận tại quầy. Người bán dùng một màn hình để duyệt đơn, theo dõi pha chế, xem tồn và ghi nhận tiền đã thu. AI được triển khai ở giai đoạn riêng sau khi luồng web này vận hành ổn định.
+Đưa TwoChickens lên web để khách tự chọn đồ uống trên điện thoại, gửi đơn cho quán xác nhận và nhận tại quầy. Người bán dùng một màn hình để duyệt đơn, theo dõi pha chế, xem tồn và ghi nhận tiền đã thu. AI được triển khai ở giai đoạn riêng sau khi luồng web này vận hành ổn định.
 
 **Mô hình MVP đề xuất:** Một quán, một điểm nhận, khách đặt không cần tài khoản và thanh toán bằng tiền mặt tại quầy. Nhân viên chỉ ghi nhận đã thu tiền sau khi nhận tiền thực tế và giao đồ.
 
@@ -30,7 +30,7 @@ Sau khi MVP được nghiệm thu, có thể ưu tiên khuyến mãi, thông bá
 | `/products` | Chủ quán thêm, sửa hoặc ẩn món, chỉnh giá và tùy chọn, cập nhật số ly khả dụng. Nhân viên xem danh mục và tồn. |
 | `/settings/store` | Chủ quán chỉnh tên, địa chỉ, giờ tham khảo và bật hoặc tạm dừng nhận đơn mới. |
 
-Trang khách ưu tiên thao tác một tay trên điện thoại. Nút **Xem giỏ** cố định ở đáy khi có món. Inbox dùng hai cột trên desktop và mở chi tiết đơn khi chạm trên điện thoại. Giữ bảng màu Quán Hà với nền kem `#FFFCF6`, thẻ trắng, bạc hà `#DDF6EC`, vàng chanh nhạt `#FFF2C9`, cam đào nhạt `#FFE8D8` và nút chính xanh teal `#086B5D` chữ trắng. Nhãn trạng thái luôn có chữ, kể cả trên màn hình nhỏ.
+Trang khách ưu tiên thao tác một tay trên điện thoại. Nút **Xem giỏ** cố định ở đáy khi có món. Inbox dùng hai cột trên desktop và mở chi tiết đơn khi chạm trên điện thoại. Giữ bảng màu TwoChickens với nền kem `#FFFCF6`, thẻ trắng, bạc hà `#DDF6EC`, vàng chanh nhạt `#FFF2C9`, cam đào nhạt `#FFE8D8` và nút chính xanh teal `#086B5D` chữ trắng. Nhãn trạng thái luôn có chữ, kể cả trên màn hình nhỏ.
 
 ## 3. Luồng đặt và giao đồ
 
@@ -53,7 +53,7 @@ Trạng thái **Tạm dừng nhận đơn** áp dụng cho đơn mới. Quán v�
 
 ## 4. Quy tắc menu, giá và tồn kho
 
-- Dùng 8 món mẫu của Quán Hà. Size M là mặc định, size L cộng 5.000 ₫ mỗi ly. Mức đường và đá chỉ hiện ở món có hỗ trợ. Mỗi tổ hợp tùy chọn là một dòng giỏ riêng.
+- Dùng 8 món mẫu của TwoChickens. Size M là mặc định, size L cộng 5.000 ₫ mỗi ly. Mức đường và đá chỉ hiện ở món có hỗ trợ. Mỗi tổ hợp tùy chọn là một dòng giỏ riêng.
 - Backend tính tổng theo giá và tùy chọn từ dữ liệu cửa hàng. Trang giỏ lấy báo giá trước khi gửi. Nếu giá đổi trong lúc khách đặt, trả báo giá mới và yêu cầu xác nhận lại. Dùng số nguyên VND.
 - Lưu tên món, tùy chọn và giá từng dòng khi tạo đơn. Chủ quán đổi giá sau đó thì giá mới áp dụng cho đơn mới. Nếu quán cần đổi món trên đơn đã gửi, báo lý do, hủy đơn và hướng dẫn khách đặt lại.
 - Tồn kho tính theo số ly của một SKU. Khi xác nhận, khóa đơn và các dòng tồn liên quan trong một giao dịch, cộng số ly theo SKU rồi trừ tồn khả dụng. Nếu hai đơn tranh ly cuối, chỉ đơn đủ tồn được xác nhận. Đơn còn lại vẫn chờ xử lý với cảnh báo.

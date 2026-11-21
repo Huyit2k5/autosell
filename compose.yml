@@ -25,7 +25,7 @@ services:
       OWNER_PASSWORD: ${OWNER_PASSWORD:-}
       STAFF_EMAIL: ${STAFF_EMAIL:-staff@quanha.local}
       STAFF_PASSWORD: ${STAFF_PASSWORD:-}
-      STORE_ADDRESS: ${STORE_ADDRESS:-Quầy nhận đồ Quán Hà}
+      STORE_ADDRESS: ${STORE_ADDRESS:-Quầy nhận đồ TwoChickens}
       STORE_HOURS: ${STORE_HOURS:-08:00–21:00}
     depends_on:
       db:

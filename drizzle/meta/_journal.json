@@ -15,6 +15,13 @@
       "when": 1795223183789,
       "tag": "0001_light_thunderball",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795225474522,
+      "tag": "0002_rename_store_to_twochickens",
+      "breakpoints": true
     }
   ]
 }

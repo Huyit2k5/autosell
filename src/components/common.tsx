@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { CupSoda, PackageSearch } from "lucide-react";
-import { money, SHOP_PATH, STATUSES, type OrderLine, type OrderStatus } from "@/lib/domain";
+import { money, SHOP_PATH, STATUSES, STORE_NAME, type OrderLine, type OrderStatus } from "@/lib/domain";
 
-export function Brand({ name = "Quán Hà" }: { name?: string }) {
+export function Brand({ name = STORE_NAME }: { name?: string }) {
   return <Link href={SHOP_PATH} className="brand"><span className="brand-mark"><CupSoda size={20} strokeWidth={2.25} /></span><span>{name}<small>ĐỒ UỐNG MANG ĐI</small></span></Link>;
 }
 
