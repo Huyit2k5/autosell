@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, or } from "drizzle-orm";
 import { db, type Transaction } from "../db";
 import { AppError } from "../errors";
-import { orders, payments } from "../schema";
+import { orders, paymentEvents, payments } from "../schema";
 import { recordOrderStatus } from "../orders";
-import { mockPayments } from "./adapter";
+import { mockPayments, verifyPaymentEvent, type PaymentEvent } from "./adapter";
 
 type OrderRow = typeof orders.$inferSelect;
 type PaymentActor = { guestHash?: string; storeId?: string };
@@ -51,4 +52,43 @@ export async function paymentDetails(id: string, actor: PaymentActor, origin: st
   const canSimulate = pending && process.env.PAYMENT_MODE === "mock";
   const presentation = canSimulate ? await mockPayments().present(payment, origin) : undefined;
   return { id, orderCode, orderStatus, status: payment.status, amount: payment.amount, canSimulate, ...presentation };
+}
+
+export async function receivePaymentWebhook(raw: Buffer, timestamp: string | null, signature: string | null) {
+  const requestId = randomUUID();
+  try {
+    mockPayments();
+    const { event, payloadHash } = verifyPaymentEvent(raw, timestamp, signature);
+    return await db.transaction(async tx => {
+      const [reference] = await tx.select({ orderId: payments.orderId }).from(payments).where(eq(payments.id, event.paymentId));
+      if (!reference || reference.orderId !== event.orderId) throw new AppError(422, "Mã thanh toán và đơn không khớp.");
+      const [order] = await tx.select().from(orders).where(eq(orders.id, reference.orderId)).for("update");
+      const [payment] = await tx.select().from(payments).where(eq(payments.id, event.paymentId)).for("update");
+      if (!order || !payment || payment.provider !== "MOCK" || payment.amount !== event.amount || order.total !== event.amount) {
+        throw new AppError(422, "Thông tin hoặc số tiền thanh toán không khớp.");
+      }
+      const [record] = await tx.insert(paymentEvents).values({ eventId: event.eventId, paymentId: payment.id,
+        payloadHash, result: event.outcome }).onConflictDoNothing().returning({ eventId: paymentEvents.eventId });
+      if (!record) {
+        const [prior] = await tx.select().from(paymentEvents).where(eq(paymentEvents.eventId, event.eventId));
+        if (prior?.paymentId !== payment.id || prior.payloadHash !== payloadHash) throw new AppError(409, "Mã sự kiện đã được dùng.");
+        return { duplicate: true, status: prior.result };
+      }
+      if (payment.status !== "PENDING" || order.status !== "PAYMENT_PENDING") throw new AppError(409, "Yêu cầu thanh toán đã kết thúc.");
+      const paid = event.outcome === "PAID";
+      await tx.update(payments).set({ status: event.outcome, paidAt: paid ? new Date() : null }).where(eq(payments.id, payment.id));
+      await recordOrderStatus(tx, order, paid ? "PAID" : "PAYMENT_FAILED", null);
+      return { duplicate: false, status: event.outcome };
+    });
+  } catch (error) {
+    if (error instanceof AppError) console.warn("Payment webhook rejected", { requestId, status: error.status, reason: error.message });
+    throw error;
+  }
+}
+
+export async function simulatePayment(id: string, actor: PaymentActor, outcome: PaymentEvent["outcome"]) {
+  const adapter = mockPayments();
+  const { payment } = await authorizedPayment(id, actor);
+  const event = adapter.simulate(payment, outcome);
+  return receivePaymentWebhook(event.raw, event.timestamp, event.signature);
 }

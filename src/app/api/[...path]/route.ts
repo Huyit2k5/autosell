@@ -7,17 +7,33 @@ import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSe
 import { AppError } from "@/server/errors";
 import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
-import { paymentDetails, retryPayment } from "@/server/payment/service";
+import { paymentDetails, receivePaymentWebhook, retryPayment, simulatePayment } from "@/server/payment/service";
 import * as verify from "@/server/validation";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ path: string[] }> };
 const respond = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
+async function rawBody(request: NextRequest) {
+  const reader = request.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > 24000) { await reader.cancel(); throw new AppError(413, "Dữ liệu gửi quá dài."); }
+      chunks.push(next.value);
+    }
+  } finally { reader.releaseLock(); }
+  return Buffer.concat(chunks, size);
+}
+
 async function body(request: NextRequest) {
-  const data = await request.text();
-  if (data.length > 24000) throw new AppError(413, "Dữ liệu gửi quá dài.");
-  try { return JSON.parse(data) as unknown; }
+  const data = await rawBody(request);
+  try { return JSON.parse(data.toString("utf8")) as unknown; }
   catch { throw new AppError(400, "Dữ liệu gửi chưa hợp lệ."); }
 }
 
@@ -30,11 +46,19 @@ async function route(request: NextRequest, { params }: Context) {
   try {
     const [area, id, operation, subId, ...extra] = (await params).path;
     const method = request.method;
-    if (method !== "GET") assertOrigin(request);
     if (extra.length) throw new AppError(404, "Không tìm thấy đường dẫn.");
+    if (method === "POST" && area === "webhooks" && id === "payment" && !operation) {
+      return respond(await receivePaymentWebhook(await rawBody(request), request.headers.get("x-payment-timestamp"), request.headers.get("x-payment-signature")));
+    }
+    if (method !== "GET") assertOrigin(request);
 
     if (method === "GET" && area === "payments" && id && !operation) {
       return respond(await paymentDetails(verify.uuid.parse(id), await paymentActor(request), process.env.APP_ORIGIN || request.nextUrl.origin));
+    }
+    if (method === "POST" && area === "mock-provider" && id && operation === "simulate" && !subId) {
+      const input = verify.mockOutcome.parse(await body(request));
+      await limit(`mock-payment:${clientKey(request)}`, 40, 60);
+      return respond(await simulatePayment(verify.uuid.parse(id), await paymentActor(request), input.outcome));
     }
 
     if (area === "shop" && id) {

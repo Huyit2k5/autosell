@@ -25,6 +25,7 @@ export const transition = z.object({
 }).refine(value => value.to !== "CANCELLED" || !!value.reason, "Vui lòng nhập lý do hủy.");
 export const approvalVersion = z.strictObject({ expected_order_version: z.number().int().min(1) });
 export const draftApproval = approvalVersion.extend({ approval_nonce: z.string().regex(/^[\w-]{43}$/) });
+export const mockOutcome = z.strictObject({ outcome: z.enum(["PAID", "FAILED"]) });
 export const productInput = z.object({
   sku: z.string().trim().min(2).max(18).regex(/^[A-Z0-9-]+$/),
   name: z.string().trim().min(2).max(80),

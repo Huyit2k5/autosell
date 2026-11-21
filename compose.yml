@@ -33,6 +33,7 @@ services:
       MAX_TOOL_CALLS_PER_TURN: ${MAX_TOOL_CALLS_PER_TURN:-6}
       DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-200000}
       PAYMENT_MODE: ${PAYMENT_MODE:-off}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
     depends_on:
       db:
         condition: service_healthy
