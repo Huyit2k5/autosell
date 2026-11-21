@@ -51,7 +51,7 @@ export function MockPayment({ id }: { id: string }) {
           <button className="button block" disabled={busy} type="button" onClick={() => void simulate("PAID")}>Mô phỏng khách đã thanh toán</button>
           <button className="button secondary block" disabled={busy} type="button" onClick={() => void simulate("FAILED")}>Mô phỏng thanh toán thất bại</button>
         </>}
-        <Link href={SHOP_PATH + "#shop-chat"} className="text-link">Quay lại hội thoại</Link>
+        <a href={SHOP_PATH + "#shop-chat"} className="text-link">Quay lại hội thoại</a>
       </>}
     </section>
   </main></>;

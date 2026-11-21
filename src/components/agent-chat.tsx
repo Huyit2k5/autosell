@@ -68,7 +68,7 @@ function ChatOrder({ order, shop }: { order: Order; shop: boolean }) {
   </section>;
 }
 
-export function AgentChat({ endpoint, seller = false }: { endpoint: string; seller?: boolean }) {
+export function AgentChat({ endpoint, seller = false, visible = true }: { endpoint: string; seller?: boolean; visible?: boolean }) {
   const [state, setState] = useState(blank);
   const [draft, setDraft] = useState("");
   const [reply, setReply] = useState("");
@@ -94,7 +94,7 @@ export function AgentChat({ endpoint, seller = false }: { endpoint: string; sell
   const orderId = state.order?.id;
   const orderStatus = state.order?.status;
   useEffect(() => {
-    if (seller || !orderId || orderStatus === "COMPLETED" || orderStatus === "CANCELLED") return;
+    if (seller || !visible || !orderId || orderStatus === "COMPLETED" || orderStatus === "CANCELLED") return;
     const controller = new AbortController();
     let checking = false;
     async function refresh() {
@@ -106,15 +106,16 @@ export function AgentChat({ endpoint, seller = false }: { endpoint: string; sell
       } catch { /* Keep the visible state until the next poll. */ }
       finally { checking = false; }
     }
+    void refresh();
     const timer = window.setInterval(refresh, 3500);
     document.addEventListener("visibilitychange", refresh);
     return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [endpoint, orderId, orderStatus, seller]);
+  }, [endpoint, orderId, orderStatus, seller, visible]);
 
   useEffect(() => {
     const element = history.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [state.messages, reply, products, orderId, orderStatus]);
+    if (visible && element) element.scrollTop = element.scrollHeight;
+  }, [state.messages, reply, products, orderId, orderStatus, visible]);
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -166,7 +167,7 @@ export function AgentChat({ endpoint, seller = false }: { endpoint: string; sell
     }
   }
 
-  return <div className={seller ? "assistant-workspace" : "shop-chat"} id={seller ? undefined : "shop-chat"}>
+  return <div className={seller ? "assistant-workspace" : undefined}>
     <section className="panel chat-panel" aria-labelledby={seller ? "assistant-chat-title" : "shop-chat-title"}>
       <div className="chat-heading"><span className="brand-mark"><Bot size={20} /></span><div>
         <h2 id={seller ? "assistant-chat-title" : "shop-chat-title"}>{seller ? "Chat vận hành" : "Hỏi và đặt món"}</h2>
