@@ -8,7 +8,7 @@ const url = process.env.TEST_DATABASE_URL;
 if (!url) throw new Error("Set TEST_DATABASE_URL to a migrated, seeded test database.");
 process.env.DATABASE_URL = url;
 
-let invoke: (context: "first" | "second" | "owner", name: string, input: unknown) => Promise<unknown>;
+let invoke: (context: "first" | "second" | "owner" | "staff", name: string, input: unknown) => Promise<unknown>;
 let close: () => Promise<void>;
 let checkBudget: () => Promise<unknown>;
 
@@ -20,12 +20,14 @@ beforeAll(async () => {
   const { createTools } = await import("../../src/server/agent/tools");
   const [store] = await db.select().from(stores).where(eq(stores.slug, "quan-ha"));
   const [owner] = await db.select().from(users).where(eq(users.email, "owner@quanha.local"));
+  const [staff] = await db.select().from(users).where(eq(users.email, "staff@quanha.local"));
   const base = { slug: store.slug, storeId: store.id };
   const first = randomUUID(), second = randomUUID();
   await db.insert(guestSessions).values([first, second].map(hash => ({ hash, expires: new Date(Date.now() + 3600000) })));
   const actors = {
     first: { ...base, kind: "CUSTOMER", guestHash: first }, second: { ...base, kind: "CUSTOMER", guestHash: second },
     owner: { ...base, kind: "SELLER", sellerId: owner.id, role: "OWNER" },
+    staff: { ...base, kind: "SELLER", sellerId: staff.id, role: "STAFF" },
   } satisfies Record<string, ChatActor>;
   const conversations = await Promise.all(Object.values(actors).map(actor => findConversation(actor, true)));
   checkBudget = () => startRun(actors.second, conversations[1].id, randomUUID(), "test-only", "Xin chào", 1);
@@ -87,4 +89,35 @@ it("recommends at most three in-budget carts with the requested quantities, opti
   }
   expect(await invoke("second", "recommend_combos", { ...request, budget: 1000 })).toMatchObject({ combos: [] });
   expect(await invoke("second", "get_order", {})).toEqual({ order: null });
+});
+
+it("disambiguates customers and returns paid purchases only within the seller's store", async () => {
+  const { db } = await import("../../src/server/db");
+  const { customers, orders, payments, stores, users } = await import("../../src/server/schema");
+  const [otherStore] = await db.insert(stores).values({ slug: randomUUID(), name: "Cửa hàng khác", hours: "08:00–21:00", address: "Demo" }).returning();
+  const [otherLan] = await db.insert(customers).values({ storeId: otherStore.id, name: "Lan", searchName: "lan" }).returning();
+  const { candidates } = await invoke("staff", "get_customer", { keyword: "LAN" }) as { candidates: { id: string; name: string }[] };
+  expect(candidates.map(row => row.name)).toEqual(expect.arrayContaining(["Nguyễn Thu Lan", "Trần Ngọc Lan"]));
+  expect(candidates.map(row => row.id)).not.toContain(otherLan.id);
+  await expect(invoke("first", "get_customer", { keyword: "Lan" })).rejects.toThrow("Tool is not allowed");
+  expect(await invoke("owner", "get_customer", { customerId: otherLan.id })).toEqual({ candidates: [], customer: null });
+  const [product] = (await invoke("owner", "search_products", { query: "tiramisu" }) as { products: { id: string }[] }).products;
+  const items = [{ productId: product.id, quantity: 1, options: {} }];
+  await expect(invoke("first", "create_draft_order", { customerId: candidates[0].id, items })).rejects.toThrow();
+  await expect(invoke("owner", "create_draft_order", { customerId: otherLan.id, items })).rejects.toMatchObject({ status: 404 });
+
+  const { order } = await invoke("owner", "create_draft_order", { customerId: candidates[0].id, items }) as { order: Order };
+  expect(order.customerName).toBe(candidates[0].name);
+  const lookup = { orderCode: order.code.toLowerCase() };
+  const pending = await invoke("owner", "get_customer", lookup) as { customer: { purchases: { code: string }[] } };
+  expect(pending.customer.purchases.map(purchase => purchase.code)).not.toContain(order.code);
+  const [owner] = await db.select().from(users).where(eq(users.email, "owner@quanha.local"));
+  await db.transaction(async tx => {
+    await tx.update(orders).set({ status: "PAID" }).where(eq(orders.id, order.id));
+    await tx.insert(payments).values({ actorId: owner.id, orderId: order.id, amount: order.total });
+  });
+  expect(await invoke("owner", "get_customer", lookup)).toMatchObject({ candidates: [], customer: {
+    id: candidates[0].id,
+    purchases: expect.arrayContaining([expect.objectContaining({ code: order.code, items: [{ name: "Bánh tiramisu", quantity: 1 }] })]),
+  } });
 });

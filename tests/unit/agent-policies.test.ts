@@ -11,7 +11,9 @@ it("exposes only catalog and draft tools to the customer", () => {
 it("preserves the owner-only report permission and never exposes payment mutations", () => {
   const owner = allowedTools({ kind: "SELLER", role: "OWNER" });
   expect(owner).toContain("get_sales_summary");
-  expect(allowedTools({ kind: "SELLER", role: "STAFF" })).not.toContain("get_sales_summary");
+  const staff = allowedTools({ kind: "SELLER", role: "STAFF" });
+  expect(staff).toContain("get_customer");
+  expect(staff).not.toContain("get_sales_summary");
   expect(owner).not.toContain("confirm_order");
   expect(owner).not.toContain("mark_paid");
   expect(owner).not.toContain("create_payment_request");

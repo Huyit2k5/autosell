@@ -4,6 +4,7 @@ import { z } from "zod";
 import { localDate } from "../../lib/domain";
 import { searchProducts } from "../../lib/product-search";
 import { catalog } from "../catalog";
+import { getCustomer } from "../customers";
 import { db } from "../db";
 import { latestChatOrder, saveDraft, type ChatActor } from "../drafts";
 import { AppError } from "../errors";
@@ -15,15 +16,18 @@ import { cart, cartQuote, day, options, promotionCode, uuid } from "../validatio
 import { allowedTools, type AgentTool } from "./policies";
 
 const reference = z.union([uuid, z.string().regex(/^QH-[0-9A-F]{10}$/)]);
-const draftInput = {
-  items: cart, promotionCode: promotionCode.nullable().optional(),
-  customerName: z.string().trim().min(1).max(60).optional(), note: z.string().trim().max(200).optional(),
-};
 const productId = z.strictObject({ productId: uuid });
 
 export type ToolObserver = (name: AgentTool, callId: string, input: unknown, run: () => Promise<unknown>) => Promise<unknown>;
 
 export function createTools(actor: ChatActor, conversationId: string, requestId: string, observe: ToolObserver) {
+  const guestDraft = z.strictObject({
+    items: cart, promotionCode: promotionCode.nullable().optional(),
+    customerName: z.string().trim().min(1).max(60).optional(), note: z.string().trim().max(200).optional(),
+  });
+  const draftInput = actor.kind === "SELLER"
+    ? guestDraft.extend({ customerId: uuid.optional().describe("ID khách đã được xác định qua get_customer") })
+    : guestDraft;
   function define<S extends z.ZodType>(name: AgentTool, description: string, schema: S, action: (input: z.output<S>) => Promise<unknown>) {
     return tool({ description, inputSchema: schema, execute: (input, { toolCallId }) => observe(name, toolCallId, input, () => action(schema.parse(input))) });
   }
@@ -70,14 +74,23 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         .refine(input => input.drinks + input.snacks > 0, "Cần ít nhất một ly nước hoặc món ăn nhẹ."),
       input => recommendCombos(actor.storeId, input)),
     create_draft_order: define("create_draft_order", "Tạo đơn chờ cửa hàng xác nhận khi người dùng đã yêu cầu đặt món và giỏ rõ ràng.",
-      z.strictObject(draftInput), async input => ({ order: await saveDraft(actor, conversationId, requestId, input) })),
+      draftInput, async input => ({ order: await saveDraft(actor, conversationId, requestId, input) })),
     update_draft_order: define("update_draft_order", "Thay toàn bộ giỏ của đơn đang chờ xác nhận, có mã đơn và phiên bản vừa đọc. Bỏ mã giảm giá bằng null.",
-      z.strictObject({ ...draftInput, reference, expectedVersion: z.number().int().min(1) }),
+      draftInput.extend({ reference, expectedVersion: z.number().int().min(1) }),
       async ({ reference, expectedVersion, ...input }) => ({ order: await saveDraft(actor, conversationId, requestId, input, { reference, expectedVersion }) })),
     get_order: define("get_order", "Đọc một đơn theo mã hoặc UUID. Bỏ mã để đọc đơn gần nhất của hội thoại này.",
       z.strictObject({ reference: reference.optional() }), async ({ reference }) => ({ order: reference ?
         await getOrder(actor.storeId, reference, actor.kind === "CUSTOMER" ? actor.guestHash : undefined,
           actor.kind === "CUSTOMER" ? conversationId : undefined) : await latestChatOrder(actor, conversationId) })),
+    get_customer: define("get_customer", "Chỉ dành cho người bán. Tìm khách theo một trong các trường: tên, ID đã biết hoặc mã đơn mà người bán cung cấp. Nếu trùng tên, hỏi lại trước khi xem lịch sử hoặc đặt món. Với một khách, trả về tối đa 5 lần mua đã thanh toán.",
+      z.strictObject({ keyword: z.string().trim().min(1).max(60).optional(), customerId: uuid.optional(),
+        orderCode: z.string().trim().toUpperCase().regex(/^QH-[0-9A-F]{10}$/).optional() })
+        .refine(input => [input.keyword, input.customerId, input.orderCode].filter(Boolean).length === 1,
+          "Chỉ nhập một trong tên, ID khách hoặc mã đơn."),
+      async input => {
+        if (actor.kind !== "SELLER") throw new AppError(403, "Chỉ người bán được tra cứu khách.");
+        return getCustomer(actor.storeId, input);
+      }),
     get_sales_summary: define("get_sales_summary", "Đọc số đơn đã thanh toán và doanh thu theo ngày tại Việt Nam. Bỏ ngày để đọc hôm nay.",
       z.strictObject({ date: day.optional() }), async ({ date = localDate() }) => {
         if (actor.kind !== "SELLER" || actor.role !== "OWNER") throw new AppError(403, "Chỉ chủ quán được xem báo cáo.");

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq } from "drizzle-orm";
 import type { CartItem } from "../lib/domain";
 import { tokenHash } from "./auth";
+import { customerForOrder } from "./customers";
 import { db } from "./db";
 import { AppError } from "./errors";
 import { hydrateOrders, lockCartProducts, packOrder, priceStoreCart } from "./orders";
@@ -12,7 +13,7 @@ export type ChatActor = { storeId: string; slug: string } & (
   { kind: "CUSTOMER"; guestHash: string } | { kind: "SELLER"; sellerId: string; role: "OWNER" | "STAFF" }
 );
 
-export type DraftCart = { items: CartItem[]; promotionCode?: string | null; customerName?: string; note?: string };
+export type DraftCart = { items: CartItem[]; promotionCode?: string | null; customerName?: string; customerId?: string; note?: string };
 type DraftTarget = { reference: string; expectedVersion: number };
 
 export async function latestChatOrder(actor: ChatActor, conversationId: string) {
@@ -32,6 +33,7 @@ export async function latestChatOrder(actor: ChatActor, conversationId: string) 
 }
 
 export async function saveDraft(actor: ChatActor, conversationId: string, requestId: string, input: DraftCart, target?: DraftTarget) {
+  if (actor.kind === "CUSTOMER" && input.customerId) throw new AppError(403, "Chỉ người bán được chọn khách đã lưu.");
   return db.transaction(async tx => {
     const [conversation] = await tx.select().from(conversations).where(and(
       eq(conversations.id, conversationId), eq(conversations.storeId, actor.storeId), eq(conversations.channel, actor.kind),
@@ -74,7 +76,7 @@ export async function saveDraft(actor: ChatActor, conversationId: string, reques
     const quote = await priceStoreCart(store, input.items, promotionCode ?? undefined, tx, true);
     if (quote.warnings.length) throw new AppError(422, quote.warnings[0]);
     const details = {
-      customerName: input.customerName ?? draft?.customerName ?? "Khách chat",
+      ...await customerForOrder(tx, store.id, actor.kind === "CUSTOMER" ? actor.guestHash : draft?.guestHash ?? null, input, draft),
       note: input.note ?? draft?.note ?? "",
       subtotal: quote.subtotal, discount: quote.discount, total: quote.total, promotionCode: quote.promotionCode,
     };

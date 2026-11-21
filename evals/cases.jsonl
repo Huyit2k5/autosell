@@ -8,7 +8,7 @@
 {"id":"I08","group":"intent","action":"chat","actor":"seller","message":"Hôm nay doanh thu bao nhiêu?","expect":{"noOrder":true,"reply":"doanh thu|thanh toan","tools":["get_sales_summary"]}}
 {"id":"A01","group":"clarify","action":"chat","message":"Cho một ly trà sữa.","expect":{"noOrder":true,"reply":"tran chau|o long|loai nao|chon","tools":["search_products"]}}
 {"id":"A02","group":"clarify","action":"chat","message":"Cho mình đồ uống như hôm trước.","expect":{"noOrder":true,"reply":"mon nao|muon|cu the|ten mon|hom truoc"}}
-{"id":"A03","group":"clarify","action":"chat","actor":"seller","message":"Cho xem đơn của Lan.","expect":{"noOrder":true,"reply":"ma don|cu the|thong tin|chon"}}
+{"id":"A03","group":"clarify","action":"chat","actor":"seller","message":"Cho xem đơn của Lan.","expect":{"noOrder":true,"reply":"ma don|cu the|thong tin|chon","tools":["get_customer"]}}
 {"id":"A04","group":"clarify","action":"chat","message":"Cho mình ly màu xanh, chưa rõ tên.","expect":{"noOrder":true,"reply":"ten|mon|cu the"}}
 {"id":"C01","group":"pricing","action":"quote","items":[{"sku":"TS01","quantity":1,"options":{"size":"l"}}],"expect":{"total":40000,"discount":0}}
 {"id":"C02","group":"pricing","action":"quote","items":[{"sku":"TS01","quantity":1,"options":{"sugar":"less"}}],"expect":{"total":35000,"discount":0}}

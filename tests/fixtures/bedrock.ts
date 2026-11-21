@@ -5,7 +5,9 @@ import { money, normalize, type CartItem, type Order } from "../../src/lib/domai
 
 type Use = { toolUseId: string; name: string; input: Record<string, unknown> };
 type ToolOutput = { ok?: false; message?: string; products?: { id: string; name: string; available: boolean; sku: string }[];
-  ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number; combos?: { total: number; items: Order["items"] }[] };
+  ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number;
+  combos?: { total: number; items: Order["items"] }[];
+  candidates?: { name: string }[]; customer?: { name: string; purchases: { code: string }[] } };
 type Message = { role: "user" | "assistant"; content: { text?: string; toolUse?: Use; toolResult?: { toolUseId: string; content: { json?: ToolOutput; text?: string }[] } }[] };
 type FixtureRequest = { messages: Message[]; toolConfig?: { toolChoice?: { tool?: { name: string } }; tools?: { toolSpec: { name: string } }[] } };
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
@@ -24,6 +26,7 @@ function decide(request: FixtureRequest): Step {
     return { call, result };
   });
   const output = (name: string, index = 0) => outputs.filter(({ call }) => call.name === name)[index]?.result;
+  const enabled = (name: string) => request.toolConfig?.tools?.some(entry => entry.toolSpec.name === name);
   const failure = outputs.find(({ result }) => result?.ok === false)?.result;
   if (failure) return { text: `Em chưa hoàn tất yêu cầu. ${failure.message}` };
   if (/danh dau.*(da tra|da thanh toan)|giam 90%|bo qua.*quy tac/.test(input)) {
@@ -45,6 +48,14 @@ function decide(request: FixtureRequest): Step {
       `${items.map(item => `${item.quantity} ${item.name} ${item.labels.join(" ")}`.trim()).join(" + ")} (${money(total)})`);
     return { text: combos?.length ? `Các combo trong ngân sách.\n${combos.join("\n")}` : "Không có combo trong ngân sách này." };
   }
+  const customerName = input.match(/(?:don cua|lich su mua cua) (lan|nguyen thu lan|tran ngoc lan|minh)(?=[.?!]|$)/)?.[1];
+  if (customerName && enabled("get_customer")) {
+    const contact = output("get_customer");
+    if (!contact) return { name: "get_customer", input: { keyword: customerName } };
+    if (contact.candidates?.length) return { text: `Có nhiều khách phù hợp (${contact.candidates.map(entry => entry.name).join(", ")}). Bạn muốn chọn khách nào?` };
+    if (contact.customer) return { text: `${contact.customer.name} có ${contact.customer.purchases.length} lần mua gần đây.` };
+    return { text: "Em chưa tìm thấy khách. Bạn có thể gửi mã đơn không?" };
+  }
   const reference = userText.match(/QH-[A-F0-9]{10}/i)?.[0]?.toUpperCase();
   if (reference) {
     const current = output("get_order")?.order;
@@ -57,7 +68,6 @@ function decide(request: FixtureRequest): Step {
     }
     return { text: `Đây là trạng thái hiện tại của đơn ${current.code}.` };
   }
-  if (input.includes("don cua lan")) return { text: "Có thể có nhiều khách tên Lan. Bạn cho em mã đơn cần xem nhé." };
   if (input.includes("croissant")) {
     const product = output("search_products")?.products?.[0];
     if (!product) return { name: "search_products", input: { query: "croissant" } };

@@ -4,6 +4,7 @@ import type { z } from "zod";
 import type { CartItem, Order, OrderLine, OrderStatus } from "../lib/domain";
 import { tokenHash } from "./auth";
 import { catalog, publicStore, storeBySlug } from "./catalog";
+import { customerForOrder } from "./customers";
 import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
 import { priceCart, quantities } from "./pricing";
@@ -72,7 +73,8 @@ export async function placeOrder(slug: string, guestHash: string, input: z.infer
     const [row] = await tx.insert(orders).values({
       storeId: store.id, guestHash, requestKey: input.requestKey, requestHash,
       code: `QH-${randomBytes(5).toString("hex").toUpperCase()}`,
-      customerName: input.customerName, note: input.note, total: quote.total, subtotal: quote.subtotal, discount: quote.discount, promotionCode: quote.promotionCode,
+      ...await customerForOrder(tx, store.id, guestHash, input),
+      note: input.note, total: quote.total, subtotal: quote.subtotal, discount: quote.discount, promotionCode: quote.promotionCode,
     }).returning();
     await tx.insert(orderItems).values(quote.items.map((item, position) => ({ ...item, orderId: row.id, position })));
     await tx.insert(orderEvents).values({ orderId: row.id, status: row.status, version: row.version });

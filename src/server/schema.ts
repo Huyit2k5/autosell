@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Options } from "../lib/domain";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
@@ -36,6 +36,14 @@ export const guestSessions = pgTable("guest_sessions", {
   hash: text().primaryKey(),
   expires: timestamp({ withTimezone: true }).notNull(),
 });
+export const customers = pgTable("customers", {
+  id: uuid().defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id),
+  guestHash: text("guest_hash").references(() => guestSessions.hash),
+  name: text().notNull(),
+  searchName: text("search_name").notNull(),
+  createdAt: created(),
+}, t => [unique().on(t.storeId, t.id), unique().on(t.storeId, t.guestHash, t.searchName), index().on(t.storeId, t.searchName)]);
 export const rateLimits = pgTable("rate_limits", {
   key: text().primaryKey(),
   count: integer().notNull(),
@@ -128,6 +136,7 @@ export const promotions = pgTable("promotions", {
 export const orders = pgTable("orders", {
   id: uuid().defaultRandom().primaryKey(),
   storeId: uuid("store_id").notNull().references(() => stores.id),
+  customerId: uuid("customer_id"),
   guestHash: text("guest_hash").references(() => guestSessions.hash),
   conversationId: uuid("conversation_id").references(() => conversations.id),
   source: orderSource().default("MENU").notNull(),
@@ -145,6 +154,8 @@ export const orders = pgTable("orders", {
   reason: text(),
   createdAt: created(),
 }, t => [unique().on(t.storeId, t.code), unique().on(t.guestHash, t.requestKey),
+  foreignKey({ columns: [t.storeId, t.customerId], foreignColumns: [customers.storeId, customers.id], name: "orders_store_customer_fk" }),
+  index().on(t.storeId, t.customerId, t.createdAt),
   index().on(t.storeId, t.status, t.createdAt), index().on(t.conversationId, t.createdAt),
   uniqueIndex("orders_one_pending_per_conversation").on(t.conversationId).where(sql`${t.status} = 'PENDING_CONFIRMATION'`),
   check("order_total_nonnegative", sql`${t.total} >= 0`),

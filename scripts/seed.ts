@@ -33,9 +33,10 @@ async function main() {
     throw new Error("Cần cấu hình hai email khác nhau và mật khẩu ít nhất 12 ký tự.");
   }
   const { db, closeDatabase } = await import("../src/server/db");
-  const { stores, products, inventory, users, promotions } = await import("../src/server/schema");
+  const { stores, products, inventory, users, promotions, customers } = await import("../src/server/schema");
   const { hashPassword } = await import("../src/server/auth");
   const { replaceGroups } = await import("../src/server/catalog");
+  const { customerSearchName } = await import("../src/server/customers");
   try {
     const accounts = await Promise.all(credentials.map(async ({ password, ...account }) => ({ ...account, email: account.email.toLowerCase(), passwordHash: await hashPassword(password) })));
     await db.transaction(async tx => {
@@ -53,6 +54,11 @@ async function main() {
       }
       await tx.insert(users).values(accounts.map(account => ({ ...account, storeId: store.id }))).onConflictDoNothing();
       if (!serveDemo) return;
+      await tx.insert(customers).values([
+        { id: "ce98e5ec-4faf-4021-bbee-1b525b8d88f8", name: "Nguyễn Thu Lan" },
+        { id: "cf2e3a04-f9cd-4533-817e-193ad87f7b4a", name: "Trần Ngọc Lan" },
+        { id: "7da9af38-36b5-4e47-a27c-3bcd0c78f8fd", name: "Minh" },
+      ].map(customer => ({ ...customer, storeId: store.id, searchName: customerSearchName(customer.name) }))).onConflictDoNothing();
       const now = new Date();
       await tx.insert(promotions).values({
         storeId: store.id, code: "DEMO10", type: "FIXED", value: 10000, minSpend: 100000,
