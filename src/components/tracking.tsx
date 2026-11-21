@@ -29,7 +29,7 @@ export function Tracking({ id }: { id: string }) {
     const controller = new AbortController();
     let loading = false;
     async function refresh() {
-      if (loading || document.hidden) return;
+      if (loading) return;
       loading = true;
       try {
         const next = await api<typeof record>(`/api/shop/${STORE_SLUG}/orders/${encodeURIComponent(id)}`, "GET", undefined, controller.signal);
@@ -39,9 +39,10 @@ export function Tracking({ id }: { id: string }) {
       } finally { loading = false; }
     }
     void refresh();
-    const timer = setInterval(refresh, 4000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+    const refreshIfVisible = () => { if (!document.hidden) void refresh(); };
+    const timer = setInterval(refreshIfVisible, 4000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", refreshIfVisible); };
   }, [id]);
   const order = record?.order;
   const store = record?.store;

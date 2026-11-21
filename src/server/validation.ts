@@ -38,7 +38,11 @@ export const productInput = z.object({
     context.addIssue({ code: "custom", message: "Mã nhóm hoặc tùy chọn đang bị trùng." });
   }
 });
-export const adjustment = z.object({ delta: z.number().int().min(-10000).max(10000).refine(n => n !== 0), reason: z.string().trim().min(2).max(200) });
+export const adjustment = z.object({
+  delta: z.number().int().min(-10000).max(10000).refine(n => n !== 0),
+  reason: z.string().trim().min(2).max(200),
+  requestKey: uuid,
+});
 export const settings = z.object({
   name: z.string().trim().min(2).max(60), address: z.string().trim().min(2).max(200),
   hours: z.string().trim().min(2).max(60), accepting: z.boolean(),

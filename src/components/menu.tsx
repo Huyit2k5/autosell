@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, Clock3, Coffee, CupSoda, GlassWater, Leaf, MapPin, Minus, Plus, Search, ShoppingBag, X } from "lucide-react";
+import { Clock3, Coffee, CupSoda, GlassWater, Leaf, MapPin, Minus, Plus, Search, ShoppingBag, X } from "lucide-react";
 import { CATEGORIES, GROUP_LABELS, money, normalize, type CartItem, type Options, type Product, type Store } from "@/lib/domain";
 import { addToCart, useCart } from "./cart-store";
 import { Empty } from "./common";
@@ -51,7 +51,9 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
   const [notice, setNotice] = useState("");
   const cart = useCart();
   const groups = ["", ...CATEGORIES.filter(group => products.some(row => row.category === group))];
-  const shown = products.filter(item => (!category || item.category === category) && normalize(`${item.name} ${item.category}`).includes(normalize(query.trim())));
+  const shown = CATEGORIES.flatMap(group => products.filter(item =>
+    item.category === group && (!category || group === category) && normalize(`${item.name} ${item.category}`).includes(normalize(query.trim())),
+  ));
   const total = cart.reduce((sum, row) => sum + row.quantity, 0);
   const stockInCart = (item: Product) => cart.filter(row => row.productId === item.id).reduce((sum, row) => sum + row.quantity, 0);
   const estimate = cart.reduce((sum, row) => {
@@ -72,7 +74,7 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
           <span className={`shop-state${store.accepting ? "" : " paused"}`}><span />{store.accepting ? "Đang nhận đơn" : "Tạm dừng nhận đơn"}</span>
           <h1 id="hero-title">Đặt đồ uống<br />tại {store.name}</h1>
           <p>Chọn món yêu thích, đặt trước và nhận tại quầy.</p>
-          <a className="button" href="#menu"><ArrowDown size={17} /> Xem thực đơn</a>
+          <a className="button" href="#menu">Xem thực đơn</a>
         </div>
       </section>
       <aside className="pickup-strip" aria-label="Thông tin nhận đồ">
@@ -94,7 +96,7 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
             <div className="card-photo"><DrinkImage product={item} />{soldOut && <span className="status status-red stock-label">Hết hàng</span>}</div>
             <div className="card-body"><span className="product-category">{item.category}</span><h3>{item.name}</h3><p>{item.description}</p>
               <div className="card-buy"><strong>{money(item.price)}</strong><button type="button" className="add-button"
-                aria-label={`Chọn ${item.name}`} disabled={soldOut || !store.accepting || stockInCart(item) >= item.stock}
+                aria-label={`Chọn ${item.name}`} disabled={soldOut || !store.accepting || stockInCart(item) >= Math.min(50, item.stock)}
                 onClick={() => { setNotice(""); setProduct(item); }}><Plus size={20} /></button></div>
             </div>
           </article>;
@@ -104,7 +106,7 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
     <ShopFooter name={store.name} />
     {total > 0 && <div className="floating-cart"><Link href="/cart" className="button"><ShoppingBag size={18} /><span>Xem giỏ · {total} ly</span><strong>{money(estimate)}</strong></Link></div>}
     {notice && <div role="status" className="toast">{notice}</div>}
-    {product && <DrinkOptions product={product} max={Math.min(50, product.stock - stockInCart(product))} onClose={() => setProduct(null)}
+    {product && <DrinkOptions product={product} max={Math.min(50, product.stock) - stockInCart(product)} onClose={() => setProduct(null)}
       onSave={item => { addToCart(item); setProduct(null); setNotice(`Đã thêm ${product.name} vào giỏ.`); }} />}
   </>;
 }

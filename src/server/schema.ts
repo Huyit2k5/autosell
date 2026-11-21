@@ -109,6 +109,7 @@ export const inventoryMovements = pgTable("inventory_movements", {
   kind: text().notNull(),
   delta: integer().notNull(),
   reason: text(),
+  requestKey: uuid("request_key").unique(),
   createdAt: created(),
 }, t => [unique().on(t.orderId, t.productId, t.kind)]);
 export const payments = pgTable("payments", {

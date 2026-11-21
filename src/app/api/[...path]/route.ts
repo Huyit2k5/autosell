@@ -95,7 +95,7 @@ async function route(request: NextRequest, { params }: Context) {
       if (id && !operation && method === "PATCH") return respond(await saveProduct(user.storeId, verify.productInput.parse(await body(request)), verify.uuid.parse(id)));
       if (id && operation === "stock-adjustments" && method === "POST") {
         const input = verify.adjustment.parse(await body(request));
-        return respond(await adjustStock(user.storeId, user.id, verify.uuid.parse(id), input.delta, input.reason));
+        return respond(await adjustStock(user.storeId, user.id, verify.uuid.parse(id), input.delta, input.reason, input.requestKey));
       }
     }
     if (area === "store" && id === "settings" && !operation) {

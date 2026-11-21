@@ -67,15 +67,24 @@ export async function saveProduct(storeId: string, input: z.infer<typeof product
   }
 }
 
-export async function adjustStock(storeId: string, actorId: string, id: string, delta: number, reason: string) {
+export async function adjustStock(storeId: string, actorId: string, id: string, delta: number, reason: string, requestKey: string) {
   return db.transaction(async tx => {
     const [row] = await tx.select({ stock: inventory.stock }).from(inventory).innerJoin(products, eq(inventory.productId, products.id))
       .where(and(eq(products.id, id), eq(products.storeId, storeId))).for("update", { of: inventory });
     if (!row) throw new AppError(404, "Không tìm thấy món.");
+    const [previous] = await tx.select().from(inventoryMovements).where(eq(inventoryMovements.requestKey, requestKey));
+    if (previous) {
+      if (previous.productId !== id || previous.actorId !== actorId || previous.delta !== delta || previous.reason !== reason) {
+        throw new AppError(409, "Mã yêu cầu điều chỉnh đã được dùng.");
+      }
+      return { stock: row.stock };
+    }
     const stock = row.stock + delta;
     if (stock < 0 || stock > 100000) throw new AppError(422, "Tồn sau điều chỉnh phải từ 0 đến 100.000 ly.");
+    const [movement] = await tx.insert(inventoryMovements).values({ productId: id, actorId, kind: "ADJUST", delta, reason, requestKey })
+      .onConflictDoNothing({ target: inventoryMovements.requestKey }).returning({ id: inventoryMovements.id });
+    if (!movement) throw new AppError(409, "Mã yêu cầu điều chỉnh đã được dùng.");
     await tx.update(inventory).set({ stock }).where(eq(inventory.productId, id));
-    await tx.insert(inventoryMovements).values({ productId: id, actorId, kind: "ADJUST", delta, reason });
     return { stock };
   });
 }

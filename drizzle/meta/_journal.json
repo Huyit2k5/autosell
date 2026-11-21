@@ -8,6 +8,13 @@
       "when": 1795222205848,
       "tag": "0000_concerned_wendigo",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795223183789,
+      "tag": "0001_light_thunderball",
+      "breakpoints": true
     }
   ]
 }

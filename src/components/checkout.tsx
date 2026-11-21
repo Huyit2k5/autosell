@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Banknote, MapPin, Pencil, Trash2 } from "lucide-react";
 import { ApiError, api, errorMessage } from "@/lib/client";
-import { cartKey, money, SHOP_PATH, STORE_SLUG, type CartItem, type Order, type OrderLine, type Product, type Store } from "@/lib/domain";
+import { cartKey, money, SHOP_PATH, STORE_SLUG, type Order, type OrderLine, type Product, type Store } from "@/lib/domain";
 import { saveLastOrder, setCart, useCart } from "./cart-store";
 import { Empty } from "./common";
 import { DrinkImage, DrinkOptions } from "./menu";
@@ -16,8 +16,9 @@ const cartEndpoint = `/api/shop/${STORE_SLUG}`;
 export function Checkout({ store, products }: { store: Store; products: Product[] }) {
   const router = useRouter();
   const cart = useCart();
+  const cartVersion = JSON.stringify(cart);
   const [editing, setEditing] = useState<number | null>(null);
-  const [quoteState, setQuoteState] = useState<{ version: CartItem[]; value: Quote }>();
+  const [quoteState, setQuoteState] = useState<{ version: string; value: Quote }>();
   const [problem, setProblem] = useState("");
   const [lineError, setLineError] = useState<string>();
   const [name, setName] = useState("");
@@ -25,24 +26,26 @@ export function Checkout({ store, products }: { store: Store; products: Product[
   const [check, setCheck] = useState(0);
   const [busy, setBusy] = useState(false);
   const savedRequest = useRef<{ data: string; id: string } | null>(null);
-  const quote = quoteState?.version === cart ? quoteState.value : null;
+  const quote = quoteState?.version === cartVersion ? quoteState.value : null;
 
   useEffect(() => {
-    if (!cart.length) return;
+    if (cartVersion === "[]") return;
     const controller = new AbortController();
-    api<Quote>(`${cartEndpoint}/quote`, "POST", cart, controller.signal).then(value => {
-      if (controller.signal.aborted) return;
-      setQuoteState({ version: cart, value });
-      setLineError(undefined);
-      setProblem(value.accepting ? "" : "Quán đang tạm dừng nhận đơn. Giỏ hàng của bạn vẫn được giữ.");
-    }).catch(error => {
-      if (controller.signal.aborted) return;
-      setQuoteState(undefined);
-      setProblem(errorMessage(error));
-      setLineError(error instanceof ApiError ? (error.detail as { productId?: string } | undefined)?.productId : undefined);
-    });
-    return () => controller.abort();
-  }, [cart, check]);
+    const timeout = setTimeout(() => {
+      api<Quote>(`${cartEndpoint}/quote`, "POST", JSON.parse(cartVersion), controller.signal).then(value => {
+        if (controller.signal.aborted) return;
+        setQuoteState({ version: cartVersion, value });
+        setLineError(undefined);
+        setProblem(value.accepting ? "" : "Quán đang tạm dừng nhận đơn. Giỏ hàng của bạn vẫn được giữ.");
+      }).catch(error => {
+        if (controller.signal.aborted) return;
+        setQuoteState(undefined);
+        setProblem(errorMessage(error));
+        setLineError(error instanceof ApiError ? (error.detail as { productId?: string } | undefined)?.productId : undefined);
+      });
+    }, 120);
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [cartVersion, check]);
 
   const current = editing === null ? undefined : cart[editing];
   const selected = current && products.find(product => product.id === current.productId);
@@ -65,7 +68,7 @@ export function Checkout({ store, products }: { store: Store; products: Product[
       setProblem(errorMessage(error));
       if (error instanceof ApiError) {
         const detail = error.detail as (Quote & { productId?: string }) | undefined;
-        if (detail?.quote) setQuoteState({ version: cart, value: detail });
+        if (detail?.quote) setQuoteState({ version: cartVersion, value: detail });
         if (detail?.productId) { setQuoteState(undefined); setLineError(detail.productId); }
         if (error.status === 409 && !detail) setQuoteState(undefined);
         if (error.status === 401) setCheck(value => value + 1);
@@ -105,7 +108,7 @@ export function Checkout({ store, products }: { store: Store; products: Product[
         </section>
       </form>}
     {selected && editing !== null && <DrinkOptions product={selected} item={current}
-      max={Math.min(50, selected.stock - cart.filter((item, index) => index !== editing && item.productId === selected.id).reduce((count, item) => count + item.quantity, 0))}
+      max={Math.min(50, selected.stock) - cart.filter((item, index) => index !== editing && item.productId === selected.id).reduce((count, item) => count + item.quantity, 0)}
       onClose={() => setEditing(null)} onSave={item => {
         const next = cart.filter((_, index) => index !== editing);
         const duplicate = next.findIndex(row => cartKey(row) === cartKey(item));

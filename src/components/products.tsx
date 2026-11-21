@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { api, errorMessage } from "@/lib/client";
 import { CATEGORIES, GROUP_LABELS, money, type OptionGroup, type Product } from "@/lib/domain";
@@ -72,13 +72,17 @@ function ProductForm({ item, onClose, saved }: { item?: Product; onClose: () => 
 function StockForm({ item, onClose, saved }: { item: Product; onClose: () => void; saved: () => Promise<void> }) {
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const previous = useRef<{ body: string; key: string }>(null);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setProblem("");
     setBusy(true);
     try {
-      await api(`/api/products/${item.id}/stock-adjustments`, "POST", { delta: Number(data.get("delta")), reason: data.get("reason") });
+      const request = { delta: Number(data.get("delta")), reason: String(data.get("reason")).trim() };
+      const body = JSON.stringify(request);
+      if (previous.current?.body !== body) previous.current = { body, key: crypto.randomUUID() };
+      await api(`/api/products/${item.id}/stock-adjustments`, "POST", { ...request, requestKey: previous.current.key });
       await saved();
       onClose();
     } catch (error) { setProblem(errorMessage(error)); }

@@ -1,0 +1,2 @@
+ALTER TABLE "inventory_movements" ADD COLUMN "request_key" uuid;--> statement-breakpoint
+ALTER TABLE "inventory_movements" ADD CONSTRAINT "inventory_movements_request_key_unique" UNIQUE("request_key");

@@ -1,0 +1,51 @@
+name: quan-ha
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: quanha
+      POSTGRES_USER: quanha
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "quanha", "-d", "quanha"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+  web:
+    build: .
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://quanha:${POSTGRES_PASSWORD}@db:5432/quanha
+      APP_ORIGIN: https://${SITE_HOSTNAME:-localhost}
+      TRUST_PROXY: "1"
+      OWNER_EMAIL: ${OWNER_EMAIL:-owner@quanha.local}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:-}
+      STAFF_EMAIL: ${STAFF_EMAIL:-staff@quanha.local}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:-}
+      STORE_ADDRESS: ${STORE_ADDRESS:-Quầy nhận đồ Quán Hà}
+      STORE_HOURS: ${STORE_HOURS:-08:00–21:00}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      SITE_HOSTNAME: ${SITE_HOSTNAME:-localhost}
+    depends_on:
+      - web
+    ports:
+      - "${PUBLISH_IP:-0.0.0.0}:80:80"
+      - "${PUBLISH_IP:-0.0.0.0}:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+volumes:
+  database:
+  caddy_data:
+  caddy_config:

@@ -15,7 +15,7 @@ export function ShopHeader({ name }: { name?: string }) {
       <Link href={SHOP_PATH} aria-current={path === SHOP_PATH ? "page" : undefined} className={path === SHOP_PATH ? "current" : ""}>Thực đơn</Link>
       <Link href="/track" className={path.startsWith("/track") ? "current" : ""}>Đơn của bạn</Link>
     </nav>
-    <Link className="header-bag" href="/cart"><ShoppingBag size={17} /><span>Giỏ hàng</span><b>{count}</b></Link>
+    <Link className="header-bag" href="/cart" aria-label={`Giỏ hàng, ${count} ly`}><ShoppingBag size={17} /><span>Giỏ hàng</span><b>{count}</b></Link>
   </div></header>;
 }
 
