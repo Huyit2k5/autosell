@@ -1,0 +1,9 @@
+import { Inbox } from "@/components/inbox";
+import { queue } from "@/server/orders";
+import { requirePageUser } from "@/server/page-user";
+
+export const metadata = { title: "Hộp đơn" };
+export default async function InboxPage() {
+  const user = await requirePageUser();
+  return <Inbox initial={await queue(user.storeId)} />;
+}

@@ -1,0 +1,47 @@
+import { z } from "zod";
+import { CATEGORIES, STATUSES } from "../lib/domain";
+
+export const uuid = z.uuid();
+const group = z.enum(["size", "sugar", "ice"]);
+const key = z.string().min(1).max(24).regex(/^[a-z0-9-]+$/);
+const amount = z.number().int().min(0).max(10000000);
+export const cart = z.array(z.object({
+  productId: uuid,
+  quantity: z.number().int().min(1).max(50),
+  options: z.partialRecord(group, key),
+})).min(1).max(30);
+export const checkout = z.object({
+  items: cart, quote: z.string().regex(/^[a-f0-9]{64}$/), requestKey: uuid,
+  customerName: z.string().trim().min(1).max(60), note: z.string().trim().max(200).default(""),
+});
+export const credentials = z.object({ email: z.email().max(254), password: z.string().min(1).max(200) });
+export const transition = z.object({
+  to: z.enum(["CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]),
+  version: z.number().int().min(1),
+  reason: z.string().trim().max(200).optional(),
+}).refine(value => value.to !== "CANCELLED" || !!value.reason, "Vui lòng nhập lý do hủy.");
+export const productInput = z.object({
+  sku: z.string().trim().min(2).max(18).regex(/^[A-Z0-9-]+$/),
+  name: z.string().trim().min(2).max(80),
+  description: z.string().trim().max(240),
+  category: z.enum(CATEGORIES),
+  price: amount,
+  active: z.boolean(),
+  image: z.string().max(300).refine(v => !v || /^\/drinks\/[a-z0-9-]+\.webp$/.test(v) || /^https:\/\/[^\s]+$/.test(v)),
+  groups: z.array(z.object({
+    code: group,
+    choices: z.array(z.object({ code: key, label: z.string().trim().min(1).max(32), extra: amount })).min(1).max(6),
+  })).max(3),
+}).superRefine((product, context) => {
+  if (new Set(product.groups.map(group => group.code)).size !== product.groups.length ||
+  product.groups.some(group => new Set(group.choices.map(choice => choice.code)).size !== group.choices.length)) {
+    context.addIssue({ code: "custom", message: "Mã nhóm hoặc tùy chọn đang bị trùng." });
+  }
+});
+export const adjustment = z.object({ delta: z.number().int().min(-10000).max(10000).refine(n => n !== 0), reason: z.string().trim().min(2).max(200) });
+export const settings = z.object({
+  name: z.string().trim().min(2).max(60), address: z.string().trim().min(2).max(200),
+  hours: z.string().trim().min(2).max(60), accepting: z.boolean(),
+});
+export const day = z.iso.date();
+export const orderStatus = z.custom<keyof typeof STATUSES>(v => typeof v === "string" && Object.hasOwn(STATUSES, v));

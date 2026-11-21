@@ -1,0 +1,93 @@
+import { and, asc, eq, inArray } from "drizzle-orm";
+import type { z } from "zod";
+import type { Product } from "../lib/domain";
+import { db, type Database, type Transaction } from "./db";
+import { AppError } from "./errors";
+import { inventory, inventoryMovements, optionGroups, productOptions, products, stores } from "./schema";
+import type { productInput, settings } from "./validation";
+
+export async function storeBySlug(slug: string, source: Database = db) {
+  const [store] = await source.select().from(stores).where(eq(stores.slug, slug));
+  if (!store) throw new AppError(404, "Không tìm thấy cửa hàng.");
+  return store;
+}
+
+export function publicStore({ slug, name, address, hours, accepting }: typeof stores.$inferSelect) {
+  return { slug, name, address, hours, accepting };
+}
+
+export async function catalog(storeId: string, config: { includeHidden?: boolean; ids?: string[] } = {}, source: Database = db): Promise<Product[]> {
+  const rows = await source.select({ product: products, stock: inventory.stock })
+    .from(products).innerJoin(inventory, eq(products.id, inventory.productId))
+    .where(and(eq(products.storeId, storeId), config.includeHidden ? undefined : eq(products.active, true),
+      config.ids ? inArray(products.id, config.ids) : undefined))
+    .orderBy(asc(products.sku));
+  if (!rows.length) return [];
+  const choices = await source.select({ group: optionGroups, choice: productOptions }).from(optionGroups)
+    .innerJoin(productOptions, eq(optionGroups.id, productOptions.groupId))
+    .where(inArray(optionGroups.productId, rows.map(row => row.product.id)))
+    .orderBy(asc(optionGroups.code), asc(productOptions.position));
+  const groupsByProduct = new Map<string, Map<string, Product["groups"][number]>>();
+  for (const { group, choice } of choices) {
+    const groups = groupsByProduct.get(group.productId) ?? new Map();
+    const current = groups.get(group.id) ?? { code: group.code as Product["groups"][number]["code"], choices: [] };
+    current.choices.push({ code: choice.code, label: choice.label, extra: choice.extra });
+    groups.set(group.id, current);
+    groupsByProduct.set(group.productId, groups);
+  }
+  return rows.map(({ product: { storeId: _, ...product }, stock }) => ({
+    ...product, stock, groups: Array.from(groupsByProduct.get(product.id)?.values() ?? [])
+      .sort((a, b) => ["size", "sugar", "ice"].indexOf(a.code) - ["size", "sugar", "ice"].indexOf(b.code)),
+  }));
+}
+
+export async function replaceGroups(tx: Transaction, productId: string, groups: Product["groups"]) {
+  await tx.delete(optionGroups).where(eq(optionGroups.productId, productId));
+  for (const group of groups) {
+    const [{ id }] = await tx.insert(optionGroups).values({ productId, code: group.code }).returning({ id: optionGroups.id });
+    await tx.insert(productOptions).values(group.choices.map((choice, position) => ({ ...choice, groupId: id, position })));
+  }
+}
+
+export async function saveProduct(storeId: string, input: z.infer<typeof productInput>, id?: string) {
+  try {
+    return await db.transaction(async tx => {
+      const { groups, ...product } = input;
+      const [row] = id ? await tx.update(products).set(product)
+        .where(and(eq(products.id, id), eq(products.storeId, storeId))).returning({ id: products.id })
+        : await tx.insert(products).values({ ...product, storeId }).returning({ id: products.id });
+      if (!row) throw new AppError(404, "Không tìm thấy món.");
+      if (!id) await tx.insert(inventory).values({ productId: row.id });
+      await replaceGroups(tx, row.id, groups);
+      return row;
+    });
+  } catch (error) {
+    if ((error as { cause?: { code?: string } }).cause?.code === "23505") throw new AppError(409, "Mã SKU đã tồn tại.");
+    throw error;
+  }
+}
+
+export async function adjustStock(storeId: string, actorId: string, id: string, delta: number, reason: string) {
+  return db.transaction(async tx => {
+    const [row] = await tx.select({ stock: inventory.stock }).from(inventory).innerJoin(products, eq(inventory.productId, products.id))
+      .where(and(eq(products.id, id), eq(products.storeId, storeId))).for("update", { of: inventory });
+    if (!row) throw new AppError(404, "Không tìm thấy món.");
+    const stock = row.stock + delta;
+    if (stock < 0 || stock > 100000) throw new AppError(422, "Tồn sau điều chỉnh phải từ 0 đến 100.000 ly.");
+    await tx.update(inventory).set({ stock }).where(eq(inventory.productId, id));
+    await tx.insert(inventoryMovements).values({ productId: id, actorId, kind: "ADJUST", delta, reason });
+    return { stock };
+  });
+}
+
+export async function storeForSeller(id: string) {
+  const [store] = await db.select().from(stores).where(eq(stores.id, id));
+  if (!store) throw new AppError(404, "Không tìm thấy cửa hàng.");
+  return publicStore(store);
+}
+
+export async function updateStore(id: string, input: z.infer<typeof settings>) {
+  const [store] = await db.update(stores).set(input).where(eq(stores.id, id)).returning();
+  if (!store) throw new AppError(404, "Không tìm thấy cửa hàng.");
+  return publicStore(store);
+}

@@ -1,0 +1,123 @@
+import { randomUUID } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { ZodError } from "zod";
+import { localDate } from "@/lib/domain";
+import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
+import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
+import { AppError } from "@/server/errors";
+import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, trackedOrder } from "@/server/orders";
+import * as verify from "@/server/validation";
+
+export const dynamic = "force-dynamic";
+type Context = { params: Promise<{ path: string[] }> };
+const respond = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
+async function body(request: NextRequest) {
+  const data = await request.text();
+  if (data.length > 24000) throw new AppError(413, "Dữ liệu gửi quá dài.");
+  try { return JSON.parse(data) as unknown; }
+  catch { throw new AppError(400, "Dữ liệu gửi chưa hợp lệ."); }
+}
+
+async function route(request: NextRequest, { params }: Context) {
+  try {
+    const [area, id, operation, subId, ...extra] = (await params).path;
+    const method = request.method;
+    if (method !== "GET") assertOrigin(request);
+    if (extra.length) throw new AppError(404, "Không tìm thấy đường dẫn.");
+
+    if (area === "shop" && id) {
+      if (method === "GET" && operation === "menu" && !subId) {
+        const store = await storeBySlug(id);
+        return respond({ store: publicStore(store), products: await catalog(store.id) });
+      }
+      if (method === "POST" && operation === "quote" && !subId) {
+        const items = verify.cart.parse(await body(request));
+        const current = await guest(request);
+        if (!current) await limit(`guest-start:${clientKey(request)}`, 100, 600);
+        const quote = await quoteCart(id, items);
+        const session = current ?? (await guest(request, true))!;
+        const response = respond(quote);
+        if (session.newToken) setCookie(response, GUEST_COOKIE, session.newToken, GUEST_AGE, request);
+        return response;
+      }
+      if (operation === "orders") {
+        const session = await guest(request);
+        if (!session) throw new AppError(method === "GET" ? 404 : 401,
+          method === "GET" ? "Không tìm thấy đơn trong phiên này." : "Phiên đặt hàng đã hết hạn. Vui lòng tải lại báo giá.");
+        if (method === "POST" && !subId) {
+          await Promise.all([limit(`order-session:${session.hash}`, 15, 600), limit(`order-network:${clientKey(request)}`, 100, 600)]);
+          return respond(await placeOrder(id, session.hash, verify.checkout.parse(await body(request))), 201);
+        }
+        if (method === "GET" && subId) return respond(await trackedOrder(id, verify.uuid.parse(subId), session.hash));
+      }
+    }
+    if (area === "auth" && method === "POST" && !operation) {
+      if (id === "login") {
+        const input = verify.credentials.parse(await body(request));
+        await Promise.all([limit(`login-email:${input.email.toLowerCase()}`, 10, 600), limit(`login-network:${clientKey(request)}`, 40, 600)]);
+        const token = await login(input.email, input.password);
+        const response = respond({ ok: true });
+        setCookie(response, SELLER_COOKIE, token, SELLER_AGE, request);
+        return response;
+      }
+      if (id === "logout") {
+        await logout(request.cookies.get(SELLER_COOKIE)?.value);
+        const response = respond({ ok: true });
+        setCookie(response, SELLER_COOKIE, "", 0, request);
+        return response;
+      }
+    }
+    if (area === "inbox" && !id && method === "GET") {
+      const user = await requireSeller(request);
+      return respond(await queue(user.storeId));
+    }
+    if (area === "orders" && !subId) {
+      const user = await requireSeller(request);
+      if (method === "GET" && !operation) {
+        if (id) return respond(await getOrder(user.storeId, verify.uuid.parse(id)));
+        const query = request.nextUrl.searchParams;
+        const date = query.get("date");
+        const status = query.get("status");
+        return respond(await history(user.storeId, {
+          date: date ? verify.day.parse(date) : undefined, status: status ? verify.orderStatus.parse(status) : undefined,
+          code: query.get("code")?.slice(0, 20) || undefined,
+        }));
+      }
+      if (method === "POST" && id && operation === "transition") {
+        return respond(await advanceOrder(user.storeId, user.id, verify.uuid.parse(id), verify.transition.parse(await body(request))));
+      }
+    }
+    if (area === "products" && !subId) {
+      const user = await requireSeller(request, method !== "GET");
+      if (!id && method === "GET") return respond(await catalog(user.storeId, { includeHidden: true }));
+      if (!id && method === "POST") return respond(await saveProduct(user.storeId, verify.productInput.parse(await body(request))), 201);
+      if (id && !operation && method === "PATCH") return respond(await saveProduct(user.storeId, verify.productInput.parse(await body(request)), verify.uuid.parse(id)));
+      if (id && operation === "stock-adjustments" && method === "POST") {
+        const input = verify.adjustment.parse(await body(request));
+        return respond(await adjustStock(user.storeId, user.id, verify.uuid.parse(id), input.delta, input.reason));
+      }
+    }
+    if (area === "store" && id === "settings" && !operation) {
+      const user = await requireSeller(request, true);
+      if (method === "GET") return respond(await storeForSeller(user.storeId));
+      if (method === "PATCH") return respond(await updateStore(user.storeId, verify.settings.parse(await body(request))));
+    }
+    if (area === "reports" && id === "daily" && !operation && method === "GET") {
+      const user = await requireSeller(request, true);
+      return respond(await dailyReport(user.storeId, verify.day.parse(request.nextUrl.searchParams.get("date") || localDate())));
+    }
+    throw new AppError(404, "Không tìm thấy đường dẫn.");
+  } catch (error) {
+    if (error instanceof AppError) return respond({ message: error.message, detail: error.detail }, error.status);
+    if (error instanceof ZodError) return respond({ message: error.issues.find(issue => issue.code === "custom")?.message || "Vui lòng kiểm tra lại thông tin đã nhập." }, 422);
+    const requestId = randomUUID();
+    const failure = error as { name?: string; code?: string; cause?: { code?: string } };
+    console.error("Quán Hà API", { requestId, method: request.method, path: request.nextUrl.pathname, name: failure?.name, code: failure?.cause?.code ?? failure?.code });
+    return respond({ message: "Có lỗi xảy ra. Vui lòng thử lại.", requestId }, 500);
+  }
+}
+
+export const GET = route;
+export const POST = route;
+export const PATCH = route;

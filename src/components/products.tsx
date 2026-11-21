@@ -1,0 +1,123 @@
+"use client";
+import { useState } from "react";
+import { Plus, X } from "lucide-react";
+import { api, errorMessage } from "@/lib/client";
+import { CATEGORIES, GROUP_LABELS, money, type OptionGroup, type Product } from "@/lib/domain";
+import { Empty } from "./common";
+import { DrinkImage } from "./menu";
+
+type Editable = Pick<Product, "sku" | "name" | "description" | "price" | "category" | "image" | "active" | "groups">;
+const blank: Editable = { sku: "", name: "", description: "", price: 0, category: "Trà sữa", image: "", active: true, groups: [] };
+const defaults: Record<OptionGroup, Product["groups"][number]["choices"]> = {
+  size: [{ code: "m", label: "Size M", extra: 0 }, { code: "l", label: "Size L", extra: 5000 }],
+  sugar: [{ code: "normal", label: "Ngọt bình thường", extra: 0 }, { code: "less", label: "Ít ngọt", extra: 0 }, { code: "none", label: "Không đường", extra: 0 }],
+  ice: [{ code: "normal", label: "Đá bình thường", extra: 0 }, { code: "less", label: "Ít đá", extra: 0 }, { code: "none", label: "Không đá", extra: 0 }],
+};
+
+function ProductForm({ item, onClose, saved }: { item?: Product; onClose: () => void; saved: () => Promise<void> }) {
+  const [form, setForm] = useState<Editable>(() => item ?? blank);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  function change<K extends keyof Editable>(field: K, value: Editable[K]) { setForm(current => ({ ...current, [field]: value })); }
+  function setGroup(code: OptionGroup, choices: Product["groups"][number]["choices"]) {
+    change("groups", [...form.groups.filter(row => row.code !== code), { code, choices }]);
+  }
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setProblem("");
+    try {
+      await api(item ? `/api/products/${item.id}` : "/api/products", item ? "PATCH" : "POST", form);
+      await saved();
+      onClose();
+    } catch (error) { setProblem(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel product-edit"><div className="section-head"><h2>{item ? `Sửa ${item.name}` : "Thêm món"}</h2>
+    <button type="button" className="icon-button" aria-label="Đóng biểu mẫu" onClick={onClose}><X size={20} /></button></div>
+    <form className="stack" onSubmit={submit}>
+      <div className="filter-grid">
+        <label>Mã SKU<input value={form.sku} onChange={event => change("sku", event.target.value.toUpperCase())} pattern="[A-Z0-9\-]+" minLength={2} maxLength={18} required /></label>
+        <label>Tên món<input value={form.name} onChange={event => change("name", event.target.value)} minLength={2} maxLength={80} required /></label>
+        <label>Nhóm<select value={form.category} onChange={event => change("category", event.target.value)}>{CATEGORIES.map(value => <option key={value}>{value}</option>)}</select></label>
+      </div>
+      <div className="filter-grid two"><label>Giá (₫)<input type="number" value={form.price} onChange={event => change("price", Number(event.target.value))} min={0} max={10000000} required /></label>
+        <label>Đường dẫn ảnh HTTPS hoặc ảnh mẫu<input value={form.image} onChange={event => change("image", event.target.value)} maxLength={300} /></label></div>
+      <label>Mô tả món<textarea value={form.description} onChange={event => change("description", event.target.value)} maxLength={240} rows={2} /></label>
+      <label className="check-label"><input type="checkbox" checked={form.active} onChange={event => change("active", event.target.checked)} /> Hiện món trong thực đơn</label>
+      {(Object.keys(GROUP_LABELS) as OptionGroup[]).map(code => {
+        const group = form.groups.find(row => row.code === code);
+        return <fieldset className="editor-group" key={code}>
+          <legend>{GROUP_LABELS[code]}</legend>
+          <label className="check-label"><input type="checkbox" checked={Boolean(group)} onChange={event => event.target.checked ? setGroup(code, defaults[code]) :
+            change("groups", form.groups.filter(row => row.code !== code))} /> Cho khách chọn</label>
+          {group?.choices.map((choice, index) => <div className="option-edit" key={index}>
+            <label>Mã<input value={choice.code} pattern="[a-z0-9\-]+" maxLength={24} required onChange={event => setGroup(code,
+              group.choices.map((row, at) => at === index ? { ...row, code: event.target.value } : row))} /></label>
+            <label>Tên hiển thị<input value={choice.label} maxLength={32} required onChange={event => setGroup(code,
+              group.choices.map((row, at) => at === index ? { ...row, label: event.target.value } : row))} /></label>
+            <label>Phụ thu (₫)<input type="number" min={0} max={10000000} value={choice.extra} required onChange={event => setGroup(code,
+              group.choices.map((row, at) => at === index ? { ...row, extra: Number(event.target.value) } : row))} /></label>
+            <button type="button" className="icon-button" disabled={group.choices.length <= 1} aria-label="Bỏ tùy chọn" onClick={() => setGroup(code, group.choices.filter((_, at) => at !== index))}><X size={17} /></button>
+          </div>)}
+          {group && group.choices.length < 6 && <button type="button" className="text-link" onClick={() => setGroup(code, [...group.choices, { code: "", label: "", extra: 0 }])}>Thêm tùy chọn</button>}
+        </fieldset>;
+      })}
+      {problem && <div className="alert" role="alert">{problem}</div>}
+      <button className="button" type="submit" disabled={busy}>{busy ? "Đang lưu…" : "Lưu món"}</button>
+    </form>
+  </section>;
+}
+
+function StockForm({ item, onClose, saved }: { item: Product; onClose: () => void; saved: () => Promise<void> }) {
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setProblem("");
+    setBusy(true);
+    try {
+      await api(`/api/products/${item.id}/stock-adjustments`, "POST", { delta: Number(data.get("delta")), reason: data.get("reason") });
+      await saved();
+      onClose();
+    } catch (error) { setProblem(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel product-edit"><div className="section-head"><h2>Điều chỉnh tồn · {item.name}</h2>
+    <button type="button" className="icon-button" aria-label="Đóng biểu mẫu" onClick={onClose}><X size={20} /></button></div>
+    <p>Tồn khả dụng hiện tại: {item.stock} ly. Nhập số dương để nhập thêm hoặc số âm để giảm tồn.</p>
+    <form className="stack" onSubmit={submit}><label>Số ly thay đổi<input type="number" name="delta" min={-10000} max={10000} required /></label>
+      <label>Lý do<input name="reason" minLength={2} maxLength={200} required /></label>
+      {problem && <div className="alert" role="alert">{problem}</div>}
+      <button className="button" disabled={busy}>Lưu điều chỉnh</button>
+    </form>
+  </section>;
+}
+
+export function Products({ initial, owner }: { initial: Product[]; owner: boolean }) {
+  const [products, setProducts] = useState(initial);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [adjusting, setAdjusting] = useState<string | null>(null);
+  const editItem = products.find(product => product.id === editing);
+  const stockItem = products.find(product => product.id === adjusting);
+  async function reload() { setProducts(await api<Product[]>("/api/products")); }
+  return <>
+    <div className="page-intro seller-intro"><div><h1>Sản phẩm</h1><p>Danh mục đồ uống và tồn khả dụng.</p></div>
+      {owner && <button type="button" className="button" onClick={() => { setAdjusting(null); setEditing("new"); }}><Plus size={18} /> Thêm món</button>}
+    </div>
+    {editing && <ProductForm key={editing} item={editItem} onClose={() => setEditing(null)} saved={reload} />}
+    {stockItem && <StockForm key={stockItem.id} item={stockItem} onClose={() => setAdjusting(null)} saved={reload} />}
+    <section className="panel inventory-panel">
+      {products.length ? <div className="table-scroll"><table><thead><tr><th scope="col">Món</th><th scope="col">Giá</th>
+        <th scope="col">Tồn</th><th scope="col">Thực đơn</th>{owner && <th scope="col">Thao tác</th>}</tr></thead>
+        <tbody>{products.map(product => <tr key={product.id}>
+          <td><div className="inventory-product"><DrinkImage product={product} small /><div><strong>{product.name}</strong><small>{product.sku} · {product.category}</small></div></div></td>
+          <td>{money(product.price)}</td><td>{product.stock} ly</td><td><span className={`status status-${!product.active ? "neutral" : !product.stock ? "red" : "teal"}`}>
+            {!product.active ? "Đang ẩn" : !product.stock ? "Hết hàng" : "Đang bán"}</span></td>
+          {owner && <td><div className="actions"><button type="button" className="text-link" onClick={() => { setAdjusting(null); setEditing(product.id); }}>Sửa</button>
+            <button type="button" className="text-link" onClick={() => { setEditing(null); setAdjusting(product.id); }}>Chỉnh tồn</button></div></td>}
+        </tr>)}</tbody></table></div> : <Empty title="Chưa có sản phẩm" text="Thêm món đầu tiên để mở thực đơn." />}
+    </section>
+  </>;
+}
