@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run tests/unit",
     "test:e2e": "playwright test",
     "ai:smoke": "tsx scripts/bedrock-smoke.ts",
     "db:generate": "drizzle-kit generate",
@@ -38,6 +39,7 @@
     "drizzle-kit": "^0.31.8",
     "tailwindcss": "^4.1.18",
     "tsx": "^4.21.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
   }
 }

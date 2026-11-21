@@ -32,10 +32,11 @@ async function route(request: NextRequest, { params }: Context) {
         return respond({ store: publicStore(store), products: await catalog(store.id) });
       }
       if (method === "POST" && operation === "quote" && !subId) {
-        const items = verify.cart.parse(await body(request));
+        const input = await body(request);
+        const { items, promotionCode } = Array.isArray(input) ? { items: verify.cart.parse(input), promotionCode: undefined } : verify.cartQuote.parse(input);
         const current = await guest(request);
         if (!current) await limit(`guest-start:${clientKey(request)}`, 100, 600);
-        const quote = await quoteCart(id, items);
+        const quote = await quoteCart(id, items, promotionCode);
         const session = current ?? (await guest(request, true))!;
         const response = respond(quote);
         if (session.newToken) setCookie(response, GUEST_COOKIE, session.newToken, GUEST_AGE, request);

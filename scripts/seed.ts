@@ -18,6 +18,11 @@ const drinks = [
   ["MT01", "Matcha latte", "Matcha xanh mượt hòa cùng sữa tươi.", "Matcha", 42000, 12, true],
   ["NC01", "Nước cam", "Cam ép tươi, vị chua ngọt tự nhiên.", "Nước ép", 35000, 15, false],
 ] as const;
+const desserts = [
+  ["BK01", "Bánh tiramisu", "Bánh kem cà phê, phủ cacao.", 45000, 10],
+  ["BK02", "Bánh flan", "Flan mềm với caramel.", 20000, 15],
+  ["BK03", "Croissant", "Bánh sừng bò bơ.", 30000, 0],
+] as const;
 
 async function main() {
   const credentials = [
@@ -28,7 +33,7 @@ async function main() {
     throw new Error("Cần cấu hình hai email khác nhau và mật khẩu ít nhất 12 ký tự.");
   }
   const { db, closeDatabase } = await import("../src/server/db");
-  const { stores, products, inventory, users } = await import("../src/server/schema");
+  const { stores, products, inventory, users, promotions } = await import("../src/server/schema");
   const { hashPassword } = await import("../src/server/auth");
   const { replaceGroups } = await import("../src/server/catalog");
   try {
@@ -48,6 +53,16 @@ async function main() {
       }
       await tx.insert(users).values(accounts.map(account => ({ ...account, storeId: store.id }))).onConflictDoNothing();
       if (!serveDemo) return;
+      const now = new Date();
+      await tx.insert(promotions).values({
+        storeId: store.id, code: "DEMO10", type: "FIXED", value: 10000, minSpend: 100000,
+        startAt: now, endAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+      }).onConflictDoNothing();
+      for (const [sku, name, description, price, stock] of desserts) {
+        const [product] = await tx.insert(products).values({ storeId: store.id, sku, name, description, price, category: "Bánh ngọt" })
+          .onConflictDoNothing().returning({ id: products.id });
+        if (product) await tx.insert(inventory).values({ productId: product.id, stock });
+      }
       for (const [sku, name, description, category, price, stock, withSugar] of drinks) {
         const [product] = await tx.insert(products).values({
           storeId: store.id, sku, name, description, category, price, image: `/drinks/${sku.toLowerCase()}.webp`,

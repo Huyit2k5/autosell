@@ -5,13 +5,16 @@ export const uuid = z.uuid();
 const group = z.enum(["size", "sugar", "ice"]);
 const key = z.string().min(1).max(24).regex(/^[a-z0-9-]+$/);
 const amount = z.number().int().min(0).max(10000000);
-export const cart = z.array(z.object({
+export const cart = z.array(z.strictObject({
   productId: uuid,
   quantity: z.number().int().min(1).max(50),
   options: z.partialRecord(group, key),
 })).min(1).max(30);
+export const promotionCode = z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,24}$/);
+export const cartQuote = z.strictObject({ items: cart, promotionCode: promotionCode.optional() });
 export const checkout = z.object({
   items: cart, quote: z.string().regex(/^[a-f0-9]{64}$/), requestKey: uuid,
+  promotionCode: promotionCode.optional(),
   customerName: z.string().trim().min(1).max(60), note: z.string().trim().max(200).default(""),
 });
 export const credentials = z.object({ email: z.email().max(254), password: z.string().min(1).max(200) });

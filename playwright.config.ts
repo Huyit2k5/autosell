@@ -5,6 +5,7 @@ const localOrigin = "http://localhost:3100";
 
 export default defineConfig({
   testDir: "./tests",
+  testIgnore: "**/unit/**",
   workers: 1,
   timeout: 90000,
   expect: { timeout: 15000 },

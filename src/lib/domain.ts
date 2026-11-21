@@ -1,7 +1,7 @@
 export const STORE_SLUG = "quan-ha";
 export const STORE_NAME = "TwoChickens";
 export const SHOP_PATH = `/shop/${STORE_SLUG}`;
-export const CATEGORIES = ["Trà sữa", "Trà trái cây", "Cà phê", "Matcha", "Nước ép"] as const;
+export const CATEGORIES = ["Trà sữa", "Trà trái cây", "Cà phê", "Matcha", "Nước ép", "Bánh ngọt"] as const;
 export const GROUP_LABELS = { size: "Size", sugar: "Mức đường", ice: "Mức đá" } as const;
 export type OptionGroup = keyof typeof GROUP_LABELS;
 export type Options = Partial<Record<OptionGroup, string>>;
@@ -56,6 +56,9 @@ export interface Order {
   note: string;
   status: OrderStatus;
   source: OrderSource;
+  subtotal: number;
+  discount: number;
+  promotionCode: string | null;
   total: number;
   version: number;
   reason: string | null;
