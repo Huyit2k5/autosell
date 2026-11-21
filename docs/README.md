@@ -84,6 +84,8 @@ Sau khi build và chuẩn bị một cơ sở dữ liệu kiểm thử bằng `d
 Bộ ảnh trong `public/drinks/` được tạo bằng ImageGen và chuyển sang WebP. Hai yêu cầu tạo ảnh gồm bộ ảnh studio dạng lưới 3 × 3 cho tám đồ uống Việt Nam trên nền pastel và ảnh bìa ngang với trà đào đá, matcha latte, nền vàng bơ cùng ánh sáng ban ngày. Các ảnh đại diện cho menu mẫu của TwoChickens.
 ## Kiểm thử chat và thanh toán
 
+Chạy `npm run ai:smoke` với `AWS_PROFILE`, `AWS_REGION` và `BEDROCK_MODEL_ID` đã cấu hình để kiểm tra một lần gọi công cụ thật trên Bedrock. Xem [runbook EC2 Singapore](./aws-deployment.md) để dựng demo.
+
 Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.
 
 `npm run ai:eval` chạy 30 ca và xuất `test-results/autosell-eval.md`. Mặc định Playwright và eval dùng fixture Bedrock cục bộ để kiểm tra luồng ứng dụng. Đặt `TEST_BEDROCK_LIVE=1` để chạy với mô hình Bedrock đã cấu hình và đo chất lượng xử lý ngôn ngữ thực tế. Dùng DB demo mới cho mỗi lần đo vì bộ test tạo đơn và thay đổi tồn kho.

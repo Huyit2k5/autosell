@@ -1,0 +1,116 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AutoSell demo on one ARM64 EC2 instance in a public subnet.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+  SshKeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+  AdminCidr:
+    Type: String
+    AllowedPattern: '^(?:[0-9]{1,3}\.){3}[0-9]{1,3}/32$'
+    Description: Public IPv4 address of the SSH administrator, as a CIDR with /32.
+  BedrockResourceArns:
+    Type: CommaDelimitedList
+    AllowedPattern: '^arn:aws:bedrock:[a-z0-9-]+:[0-9]*:(foundation-model|inference-profile|application-inference-profile)/[A-Za-z0-9.:/-]+$'
+    Description: ARNs for the chosen model, or the inference profile and its destination models.
+  Arm64Ami:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  ComposeVersion:
+    Type: String
+    Default: v2.40.3
+    AllowedPattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+
+Resources:
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Public HTTP and HTTPS, SSH from a single administrator IP
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref AdminCidr }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: '0.0.0.0/0' }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: '0.0.0.0/0' }
+  BedrockRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeSelectedBedrockModel
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource: !Ref BedrockResourceArns
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref BedrockRole]
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref Arm64Ami
+        InstanceType: t4g.small
+        KeyName: !Ref SshKeyName
+        CreditSpecification: { CpuCredits: standard }
+        IamInstanceProfile: { Name: !Ref InstanceProfile }
+        MetadataOptions: { HttpEndpoint: enabled, HttpTokens: required, HttpPutResponseHopLimit: 2 }
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            SubnetId: !Ref PublicSubnetId
+            Groups: [!Ref WebSecurityGroup]
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: { Encrypted: true, VolumeSize: 16, VolumeType: gp3, DeleteOnTermination: true }
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            dnf install -y docker git
+            systemctl enable --now docker
+            usermod -aG docker ec2-user
+            install -d -m 0755 /usr/local/lib/docker/cli-plugins
+            tmp_dir=$(mktemp -d)
+            cd "$tmp_dir"
+            compose_url="https://github.com/docker/compose/releases/download/${ComposeVersion}/docker-compose-linux-aarch64"
+            curl --fail --silent --show-error --location "$compose_url" -o docker-compose-linux-aarch64
+            curl --fail --silent --show-error --location "$compose_url.sha256" -o docker-compose-linux-aarch64.sha256
+            awk '{ print $1 "  docker-compose-linux-aarch64" }' docker-compose-linux-aarch64.sha256 | sha256sum --check -
+            install -m 0755 docker-compose-linux-aarch64 /usr/local/lib/docker/cli-plugins/docker-compose
+            if [ ! -f /swapfile ]; then
+              (umask 077; fallocate -l 1G /swapfile)
+              mkswap /swapfile
+              swapon /swapfile
+              printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+            fi
+            install -d -m 0700 -o ec2-user -g ec2-user /opt/autosell
+  DemoInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate: { LaunchTemplateId: !Ref LaunchTemplate, Version: !GetAtt LaunchTemplate.LatestVersionNumber }
+      Tags:
+        - { Key: Name, Value: !Ref AWS::StackName }
+  PublicIp:
+    Type: AWS::EC2::EIP
+    Properties: { Domain: vpc }
+  IpAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties: { AllocationId: !GetAtt PublicIp.AllocationId, InstanceId: !Ref DemoInstance }
+
+Outputs:
+  PublicIpv4:
+    Description: Point the demo domain's A record here.
+    Value: !GetAtt PublicIp.PublicIp
+  InstanceId:
+    Value: !Ref DemoInstance
