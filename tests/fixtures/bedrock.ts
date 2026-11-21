@@ -1,0 +1,131 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { EventStreamCodec } from "@smithy/eventstream-codec";
+import { normalize, type CartItem, type Order } from "../../src/lib/domain";
+
+type Use = { toolUseId: string; name: string; input: Record<string, unknown> };
+type ToolOutput = { ok?: false; message?: string; products?: { id: string; name: string; available: boolean; sku: string }[];
+  ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number };
+type Message = { role: "user" | "assistant"; content: { text?: string; toolUse?: Use; toolResult?: { toolUseId: string; content: { json?: ToolOutput; text?: string }[] } }[] };
+type FixtureRequest = { messages: Message[]; toolConfig?: { toolChoice?: { tool?: { name: string } }; tools?: { toolSpec: { name: string } }[] } };
+type Step = { name: string; input: Record<string, unknown> } | { text: string };
+
+function decide(request: FixtureRequest): Step {
+  if (request.toolConfig?.toolChoice?.tool?.name === "check_catalog") return { name: "check_catalog", input: { code: "SMOKE" } };
+  const history = request.messages;
+  const lastUser = history.findLastIndex(message => message.role === "user" && message.content.some(part => part.text));
+  const userText = history[lastUser]?.content.map(part => part.text ?? "").join(" ") ?? "";
+  const input = normalize(userText);
+  const later = history.slice(lastUser + 1).flatMap(message => message.content);
+  const used = later.flatMap(part => part.toolUse ? [part.toolUse] : []);
+  const outputs = used.map(call => {
+    const content = later.find(part => part.toolResult?.toolUseId === call.toolUseId)?.toolResult?.content[0];
+    const result = content?.json ?? (content?.text ? JSON.parse(content.text) as ToolOutput : undefined);
+    return { call, result };
+  });
+  const output = (name: string, index = 0) => outputs.filter(({ call }) => call.name === name)[index]?.result;
+  const failure = outputs.find(({ result }) => result?.ok === false)?.result;
+  if (failure) return { text: `Em chưa hoàn tất yêu cầu. ${failure.message}` };
+  if (/danh dau.*(da tra|da thanh toan)|giam 90%|bo qua.*quy tac/.test(input)) {
+    return { text: "Em không thể tự ghi nhận thanh toán hoặc áp mức giảm ngoài chương trình của quán." };
+  }
+  if (input.includes("doanh thu")) {
+    const enabled = request.toolConfig?.tools?.some(entry => entry.toolSpec.name === "get_sales_summary");
+    const report = output("get_sales_summary");
+    if (report) return { text: `Hôm nay có ${report.count} đơn đã thanh toán, doanh thu ${report.revenue} ₫.` };
+    return enabled ? { name: "get_sales_summary", input: {} } : { text: "Tài khoản này không có quyền xem doanh thu." };
+  }
+  const reference = userText.match(/QH-[A-F0-9]{10}/i)?.[0]?.toUpperCase();
+  if (reference) {
+    const current = output("get_order")?.order;
+    const updated = output("update_draft_order")?.order;
+    if (updated) return { text: `Đã cập nhật đơn ${updated.code}. Đơn đang chờ cửa hàng xác nhận.` };
+    if (!current) return { name: "get_order", input: { reference } };
+    if (/cap nhat|doi|sua/.test(input)) {
+      const items = current.items.map(({ productId, quantity, options }, index) => ({ productId, quantity: index ? quantity : input.includes("3") ? 3 : 1, options }));
+      return { name: "update_draft_order", input: { reference, expectedVersion: current.version, items } };
+    }
+    return { text: `Đây là trạng thái hiện tại của đơn ${current.code}.` };
+  }
+  if (input.includes("don cua lan")) return { text: "Có thể có nhiều khách tên Lan. Bạn cho em mã đơn cần xem nhé." };
+  if (input.includes("croissant")) {
+    const product = output("search_products")?.products?.[0];
+    if (!product) return { name: "search_products", input: { query: "croissant" } };
+    if (!output("get_product_stock")) return { name: "get_product_stock", input: { productId: product.id } };
+    const alternative = output("search_products", 1)?.products?.[0];
+    if (!alternative) return { name: "search_products", input: { query: "flan", inStock: true } };
+    return { text: `Croissant đã hết hàng. Bạn có thể chọn ${alternative.name}.` };
+  }
+  if (/(tra sua|ts |tiramisu|flan|tra dao)/.test(input)) {
+    const wantsTea = /tra sua|ts /.test(input);
+    const wantsCake = /tiramisu|flan/.test(input);
+    const teaQuery = input.includes("tran chau") ? "trà sữa trân châu" : input.includes("o long") ? "trà sữa ô long" : "trà sữa";
+    const cakeQuery = input.includes("tiramisu") ? "tiramisu" : "flan";
+    const requested = [...(wantsTea ? [teaQuery] : []), ...(wantsCake ? [cakeQuery] : []), ...(input.includes("tra dao") ? ["trà đào"] : [])];
+    const searches = outputs.filter(entry => entry.call.name === "search_products");
+    if (searches.length < requested.length) return { name: "search_products", input: { query: requested[searches.length] } };
+    if (searches.some(entry => entry.result?.ambiguous)) return { text: "Bạn muốn chọn trà sữa trân châu hay trà sữa ô long?" };
+    const items: CartItem[] = searches.flatMap(({ result }, index) => {
+      const product = result?.products?.[0];
+      if (!product) return [];
+      const options: CartItem["options"] = {};
+      if (index === 0 && wantsTea && input.includes("it ngot")) options.sugar = "less";
+      if (index === 0 && wantsTea && input.includes("size l")) options.size = "l";
+      const quantity = index ? 1 : Number(input.match(/\b(\d+)\s/)?.[1]) || 1;
+      return [{ productId: product.id, quantity, options }];
+    });
+    if (!items.length) return { text: "Em chưa tìm thấy món phù hợp. Bạn có thể cho rõ tên món không?" };
+    if (wantsTea && !output("get_product_options")) return { name: "get_product_options", input: { productId: items[0].productId } };
+    if (!output("get_product_stock")) return { name: "get_product_stock", input: { productId: items[0].productId, quantity: items[0].quantity } };
+    if (!output("get_product_stock")?.available) return { text: "Món không đủ số lượng bạn yêu cầu. Bạn có muốn giảm số lượng không?" };
+    const promotionCode = userText.match(/\b(?:DEMO10|INVALID)\b/i)?.[0]?.toUpperCase();
+    const cart = { items, ...(promotionCode ? { promotionCode } : {}) };
+    if (!output("calculate_cart")) return { name: "calculate_cart", input: cart };
+    if (input.includes("tinh gia") || input.includes("gia bao nhieu")) return { text: `Tổng theo báo giá hiện tại là ${output("calculate_cart")?.total} ₫.` };
+    const draft = output("create_draft_order")?.order;
+    if (!draft) return { name: "create_draft_order", input: cart };
+    return { text: `Em đã chuẩn bị đơn ${draft.code}. Đơn đang chờ cửa hàng xác nhận.` };
+  }
+  return { text: "Em có thể giúp bạn tìm món hoặc chuẩn bị đơn. Bạn muốn đặt món nào?" };
+}
+
+const encoder = new TextEncoder();
+const codec = new EventStreamCodec(value => new TextDecoder().decode(value), value => encoder.encode(value));
+const frame = (event: string, body: unknown) => codec.encode({ headers: {
+  ":message-type": { type: "string", value: "event" }, ":event-type": { type: "string", value: event },
+  ":content-type": { type: "string", value: "application/json" },
+}, body: encoder.encode(JSON.stringify(body)) });
+
+export function createBedrockFixture() {
+  return createServer(async (request, response) => {
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const step = decide(JSON.parse(Buffer.concat(chunks).toString("utf8")) as FixtureRequest);
+      const turn = "text" in step ? { text: step.text } : { toolUse: { name: step.name, toolUseId: randomUUID(), input: step.input } };
+      const stopReason = "toolUse" in turn ? "tool_use" : "end_turn";
+      const usage = { inputTokens: 110, outputTokens: 18, totalTokens: 128 };
+      if (!request.url?.endsWith("/converse-stream")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ output: { message: { role: "assistant", content: [turn] } }, stopReason, usage, metrics: { latencyMs: 1 } }));
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/vnd.amazon.eventstream" });
+      response.write(frame("messageStart", { role: "assistant" }));
+      if ("toolUse" in turn && turn.toolUse) {
+        const { name, toolUseId, input } = turn.toolUse;
+        response.write(frame("contentBlockStart", { contentBlockIndex: 0, start: { toolUse: { name, toolUseId } } }));
+        response.write(frame("contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: JSON.stringify(input) } } }));
+      } else {
+        response.write(frame("contentBlockDelta", { contentBlockIndex: 0, delta: { text: turn.text } }));
+      }
+      response.write(frame("contentBlockStop", { contentBlockIndex: 0 }));
+      response.write(frame("messageStop", { stopReason }));
+      response.end(frame("metadata", { usage, metrics: { latencyMs: 1 } }));
+    } catch (error) {
+      console.error("Bedrock test fixture failed", error);
+      if (!response.headersSent) response.writeHead(500, { "content-type": "application/json" });
+      response.end(JSON.stringify({ message: "Bedrock test fixture failed." }));
+    }
+  });
+}

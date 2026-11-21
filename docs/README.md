@@ -82,3 +82,6 @@ Sau khi build và chuẩn bị một cơ sở dữ liệu kiểm thử bằng `d
 ## Ảnh demo
 
 Bộ ảnh trong `public/drinks/` được tạo bằng ImageGen và chuyển sang WebP. Hai yêu cầu tạo ảnh gồm bộ ảnh studio dạng lưới 3 × 3 cho tám đồ uống Việt Nam trên nền pastel và ảnh bìa ngang với trà đào đá, matcha latte, nền vàng bơ cùng ánh sáng ban ngày. Các ảnh đại diện cho menu mẫu của TwoChickens.
+## Kiểm thử chat và thanh toán
+
+Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.

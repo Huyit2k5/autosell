@@ -7,6 +7,15 @@ const credentials = fromNodeProviderChain();
 export function bedrockModel() {
   const provider = process.env.LLM_PROVIDER ?? "bedrock";
   const modelId = process.env.BEDROCK_MODEL_ID?.trim();
+  const fixturePort = Number(process.env.AUTOSELL_BEDROCK_FIXTURE_PORT);
+  const origin = process.env.APP_ORIGIN;
+  if (Number.isInteger(fixturePort) && fixturePort > 0 && fixturePort < 65536 && origin &&
+    ["localhost", "127.0.0.1"].includes(new URL(origin).hostname)) {
+    return createAmazonBedrock({
+      region: "us-east-1", baseURL: `http://127.0.0.1:${fixturePort}`,
+      accessKeyId: "local-fixture", secretAccessKey: "local-fixture-only",
+    })("autosell-bedrock-fixture");
+  }
   if (provider !== "bedrock" || !modelId) throw new AppError(503, "Trợ lý chưa được cấu hình mô hình Bedrock.");
   return createAmazonBedrock({
     region: process.env.AWS_REGION || "ap-southeast-1",
