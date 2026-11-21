@@ -5,10 +5,11 @@ export const uuid = z.uuid();
 const group = z.enum(["size", "sugar", "ice"]);
 const key = z.string().min(1).max(24).regex(/^[a-z0-9-]+$/);
 const amount = z.number().int().min(0).max(10000000);
+export const options = z.partialRecord(group, key);
 export const cart = z.array(z.strictObject({
   productId: uuid,
   quantity: z.number().int().min(1).max(50),
-  options: z.partialRecord(group, key),
+  options,
 })).min(1).max(30);
 export const promotionCode = z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,24}$/);
 export const cartQuote = z.strictObject({ items: cart, promotionCode: promotionCode.optional() });

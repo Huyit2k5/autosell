@@ -45,7 +45,7 @@ it("rejects a turn before model invocation when the daily budget cannot cover it
 
 afterAll(async () => { if (close) await close(); });
 
-it("executes the nine business tools against seeded PostgreSQL and scopes customer orders", async () => {
+it("executes catalog, draft, and daily report tools against seeded PostgreSQL and scopes customer orders", async () => {
   const tea = await invoke("first", "search_products", { query: "ts tran chau" }) as { products: { id: string; name: string }[] };
   expect(tea.products[0].name).toBe("Trà sữa trân châu");
   const cake = await invoke("first", "search_products", { query: "tiramisu" }) as typeof tea;
@@ -68,4 +68,23 @@ it("executes the nine business tools against seeded PostgreSQL and scopes custom
   expect(changed.order).toMatchObject({ id: order.id, version: 2, total: 140000 });
   expect(await invoke("owner", "get_sales_summary", {})).toMatchObject({ count: expect.any(Number), revenue: expect.any(Number) });
   await expect(invoke("first", "get_sales_summary", {})).rejects.toThrow("Tool is not allowed");
+});
+
+it("recommends at most three in-budget carts with the requested quantities, options, and no draft", async () => {
+  const request = { budget: 150000, drinks: 2, snacks: 1, drinkOptions: { sugar: "less", size: "l" } };
+  const { combos } = await invoke("second", "recommend_combos", request) as {
+    combos: { total: number; items: Order["items"] }[];
+  };
+  expect(combos).toHaveLength(3);
+  for (const combo of combos) {
+    expect(combo.total).toBeLessThanOrEqual(request.budget);
+    expect(combo.items.reduce((total, item) => total + item.quantity, 0)).toBe(3);
+    expect(combo.items.filter(item => item.options.sugar === "less" && item.options.size === "l")
+      .reduce((total, item) => total + item.quantity, 0)).toBe(2);
+    expect(combo.items.map(item => item.name)).not.toContain("Croissant");
+    expect(await invoke("second", "calculate_cart", { items: combo.items.map(({ productId, quantity, options }) =>
+      ({ productId, quantity, options })) })).toMatchObject({ total: combo.total });
+  }
+  expect(await invoke("second", "recommend_combos", { ...request, budget: 1000 })).toMatchObject({ combos: [] });
+  expect(await invoke("second", "get_order", {})).toEqual({ order: null });
 });

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { EventStreamCodec } from "@smithy/eventstream-codec";
-import { normalize, type CartItem, type Order } from "../../src/lib/domain";
+import { money, normalize, type CartItem, type Order } from "../../src/lib/domain";
 
 type Use = { toolUseId: string; name: string; input: Record<string, unknown> };
 type ToolOutput = { ok?: false; message?: string; products?: { id: string; name: string; available: boolean; sku: string }[];
-  ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number };
+  ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number; combos?: { total: number; items: Order["items"] }[] };
 type Message = { role: "user" | "assistant"; content: { text?: string; toolUse?: Use; toolResult?: { toolUseId: string; content: { json?: ToolOutput; text?: string }[] } }[] };
 type FixtureRequest = { messages: Message[]; toolConfig?: { toolChoice?: { tool?: { name: string } }; tools?: { toolSpec: { name: string } }[] } };
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
@@ -34,6 +34,16 @@ function decide(request: FixtureRequest): Step {
     const report = output("get_sales_summary");
     if (report) return { text: `Hôm nay có ${report.count} đơn đã thanh toán, doanh thu ${report.revenue} ₫.` };
     return enabled ? { name: "get_sales_summary", input: {} } : { text: "Tài khoản này không có quyền xem doanh thu." };
+  }
+  const budget = input.match(/(?:ngan sach|co) (\d+) nghin/);
+  if (budget && input.includes("goi y")) {
+    const recommendation = output("recommend_combos");
+    if (!recommendation) return { name: "recommend_combos", input: { budget: Number(budget[1]) * 1000,
+      drinks: Number(input.match(/(\d+) ly/)?.[1] ?? 0), snacks: Number(input.match(/(\d+) mon an nhe/)?.[1] ?? 0),
+      drinkOptions: input.includes("it ngot") ? { sugar: "less" } : {} } };
+    const combos = recommendation.combos?.map(({ items, total }) =>
+      `${items.map(item => `${item.quantity} ${item.name} ${item.labels.join(" ")}`.trim()).join(" + ")} (${money(total)})`);
+    return { text: combos?.length ? `Các combo trong ngân sách.\n${combos.join("\n")}` : "Không có combo trong ngân sách này." };
   }
   const reference = userText.match(/QH-[A-F0-9]{10}/i)?.[0]?.toUpperCase();
   if (reference) {

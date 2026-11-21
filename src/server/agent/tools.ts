@@ -9,8 +9,9 @@ import { latestChatOrder, saveDraft, type ChatActor } from "../drafts";
 import { AppError } from "../errors";
 import { dailyReport, getOrder, quoteCart } from "../orders";
 import { promotionAmount } from "../pricing";
+import { recommendCombos } from "../recommendations";
 import { promotions } from "../schema";
-import { cart, cartQuote, day, promotionCode, uuid } from "../validation";
+import { cart, cartQuote, day, options, promotionCode, uuid } from "../validation";
 import { allowedTools, type AgentTool } from "./policies";
 
 const reference = z.union([uuid, z.string().regex(/^QH-[0-9A-F]{10}$/)]);
@@ -63,6 +64,11 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         const { quote: _, ...result } = await quoteCart(actor.slug, items, promotionCode);
         return result;
       }),
+    recommend_combos: define("recommend_combos", "Tư vấn tối đa 3 combo còn hàng theo ngân sách VND và số lượng đồ uống, bánh. Giá chưa áp khuyến mãi. Mã tùy chọn đồ uống thường dùng: size m/l, sugar và ice normal/less/none. Chỉ đọc dữ liệu, không đặt món.",
+      z.strictObject({ budget: z.number().int().min(1).max(100000000), drinks: z.number().int().min(0).max(10),
+        snacks: z.number().int().min(0).max(10), drinkOptions: options.optional() })
+        .refine(input => input.drinks + input.snacks > 0, "Cần ít nhất một ly nước hoặc món ăn nhẹ."),
+      input => recommendCombos(actor.storeId, input)),
     create_draft_order: define("create_draft_order", "Tạo đơn chờ cửa hàng xác nhận khi người dùng đã yêu cầu đặt món và giỏ rõ ràng.",
       z.strictObject(draftInput), async input => ({ order: await saveDraft(actor, conversationId, requestId, input) })),
     update_draft_order: define("update_draft_order", "Thay toàn bộ giỏ của đơn đang chờ xác nhận, có mã đơn và phiên bản vừa đọc. Bỏ mã giảm giá bằng null.",
