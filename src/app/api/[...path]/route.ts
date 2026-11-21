@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { localDate, STORE_NAME } from "@/lib/domain";
 import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, seller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
+import { getChatState } from "@/server/agent/conversations";
+import { openChat } from "@/server/agent/runner";
 import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
 import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, trackedOrder } from "@/server/orders";
@@ -42,6 +44,12 @@ async function paymentActor(request: NextRequest) {
   return { guestHash: session?.hash, storeId: user?.storeId };
 }
 
+function chatResponse(chat: Awaited<ReturnType<typeof openChat>>) {
+  return new NextResponse(chat.stream, { headers: {
+    "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Request-Id": chat.requestId,
+  } });
+}
+
 async function route(request: NextRequest, { params }: Context) {
   try {
     const [area, id, operation, subId, ...extra] = (await params).path;
@@ -65,6 +73,21 @@ async function route(request: NextRequest, { params }: Context) {
       if (method === "GET" && operation === "menu" && !subId) {
         const store = await storeBySlug(id);
         return respond({ store: publicStore(store), products: await catalog(store.id) });
+      }
+      if (operation === "chat" && !subId) {
+        const store = await storeBySlug(id);
+        const current = await guest(request);
+        if (method === "GET") return respond(await getChatState(current ? { kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: current.hash } : undefined));
+        if (method === "POST") {
+          const input = verify.chatMessage.parse(await body(request));
+          await limit(`chat-network:${clientKey(request)}`, 60, 60);
+          if (!current) await limit(`guest-start:${clientKey(request)}`, 100, 600);
+          const session = current ?? (await guest(request, true))!;
+          await limit(`chat-session:${session.hash}`, 8, 60);
+          const response = chatResponse(await openChat({ kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: session.hash }, input.message, request.signal));
+          if (session.newToken) setCookie(response, GUEST_COOKIE, session.newToken, GUEST_AGE, request);
+          return response;
+        }
       }
       if (method === "POST" && operation === "quote" && !subId) {
         const input = await body(request);

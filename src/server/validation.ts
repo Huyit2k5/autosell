@@ -23,6 +23,7 @@ export const transition = z.object({
   version: z.number().int().min(1),
   reason: z.string().trim().max(200).optional(),
 }).refine(value => value.to !== "CANCELLED" || !!value.reason, "Vui lòng nhập lý do hủy.");
+export const chatMessage = z.strictObject({ message: z.string().trim().min(1).max(1600) });
 export const approvalVersion = z.strictObject({ expected_order_version: z.number().int().min(1) });
 export const draftApproval = approvalVersion.extend({ approval_nonce: z.string().regex(/^[\w-]{43}$/) });
 export const mockOutcome = z.strictObject({ outcome: z.enum(["PAID", "FAILED"]) });
