@@ -151,6 +151,7 @@ export async function moveStock(tx: Transaction, storeId: string, actorId: strin
   }
   const stocks = await tx.select().from(inventory).where(inArray(inventory.productId, [...counts.keys()]))
     .orderBy(asc(inventory.productId)).for("update");
+  if (stocks.length !== counts.size) throw new AppError(409, "Tồn kho của một món không còn khả dụng.");
   for (const entry of stocks) {
     const quantity = counts.get(entry.productId)!;
     const delta = take ? -quantity : quantity;
@@ -167,6 +168,7 @@ export async function advanceOrder(storeId: string, actorId: string, id: string,
   return db.transaction(async tx => {
     const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), eq(orders.storeId, storeId))).for("update");
     if (!order) throw new AppError(404, "Không tìm thấy đơn.");
+    if (order.source !== "MENU" && input.to === "CONFIRMED") throw new AppError(409, "Đơn chat phải được duyệt bằng mã xác nhận.");
     if (order.source !== "MENU" && input.to === "CANCELLED" && ["PAID", "PREPARING", "READY"].includes(order.status)) {
       throw new AppError(409, "Không thể hủy đơn chat đã thanh toán.");
     }

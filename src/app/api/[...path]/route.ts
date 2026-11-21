@@ -6,6 +6,7 @@ import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, 
 import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
 import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, trackedOrder } from "@/server/orders";
+import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
 import { paymentDetails, retryPayment } from "@/server/payment/service";
 import * as verify from "@/server/validation";
 
@@ -97,6 +98,14 @@ async function route(request: NextRequest, { params }: Context) {
       }
       if (method === "POST" && id && operation === "transition") {
         return respond(await advanceOrder(user.storeId, user.id, verify.uuid.parse(id), verify.transition.parse(await body(request))));
+      }
+      if (method === "POST" && id && operation === "approval") {
+        const input = verify.approvalVersion.parse(await body(request));
+        return respond(await issueApprovalNonce(user, verify.uuid.parse(id), input.expected_order_version));
+      }
+      if (method === "POST" && id && operation === "confirm") {
+        const input = verify.draftApproval.parse(await body(request));
+        return respond(await confirmDraft(user, verify.uuid.parse(id), input.expected_order_version, input.approval_nonce));
       }
       if (method === "POST" && id && operation === "payment-request") {
         const input = verify.approvalVersion.parse(await body(request));

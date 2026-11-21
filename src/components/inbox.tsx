@@ -84,7 +84,10 @@ export function Inbox({ initial }: { initial: Order[] }) {
       const endpoint = `/api/orders/${order.id}`;
       const version = { expected_order_version: order.version };
       let result: Order;
-      if (to === "PAYMENT_PENDING") {
+      if (to === "CONFIRMED" && order.source !== "MENU") {
+        const approval = await api<{ approval_nonce: string }>(`${endpoint}/approval`, "POST", version);
+        result = await api<Order>(`${endpoint}/confirm`, "POST", { ...version, approval_nonce: approval.approval_nonce });
+      } else if (to === "PAYMENT_PENDING") {
         await api(`${endpoint}/payment-request`, "POST", version);
         result = await api<Order>(endpoint, "GET");
       } else {
