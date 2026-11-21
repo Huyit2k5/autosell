@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { testPaymentSecret } from "./fixtures/test-app";
-import type { ChatState } from "../src/lib/chat";
+import type { ChatEvent, ChatState } from "../src/lib/chat";
 import type { Order, Product } from "../src/lib/domain";
 
 const shop = "/shop/quan-ha";
@@ -20,11 +20,57 @@ async function chat(client: APIRequestContext, message: string, endpoint = chatU
   const result = await client.post(endpoint, { data: { message } });
   expect(result.status()).toBe(200);
   expect(result.headers()["content-type"]).toContain("application/x-ndjson");
-  const events = (await result.text()).trim().split("\n").map(line => JSON.parse(line));
+  const events = (await result.text()).trim().split("\n").map(line => JSON.parse(line) as ChatEvent);
   expect(events.at(-1)).toEqual({ type: "done" });
   expect(events.some(event => event.type === "error")).toBe(false);
   return events;
 }
+
+test("chuyển hướng câu hỏi ngoài phạm vi ở cả hai kênh mà không gọi tool", async ({ playwright }, info) => {
+  const baseURL = info.project.use.baseURL!;
+  const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  const seller = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  try {
+    expect((await seller.post("/api/auth/login", { data: owner })).status()).toBe(200);
+    for (const question of ["Viết giúp tôi một bài thơ về trà đào.", "Giải thích cách pha trà đào ở nhà."]) {
+      const guestTurn = await chat(guest, question);
+      const sellerTurn = await chat(seller, question, "/api/assistant/chat");
+      for (const events of [guestTurn, sellerTurn]) {
+        expect(events.every(event => event.type === "text" || event.type === "done")).toBe(true);
+      }
+      expect(guestTurn.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/thực đơn|đặt món|đặt nước/i);
+      expect(sellerTurn.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/tra món|đơn nháp|báo cáo/i);
+    }
+    expect(((await (await guest.get(chatURL)).json()) as ChatState).order).toBeNull();
+  } finally { await Promise.all([guest.dispose(), seller.dispose()]); }
+});
+
+test("xử lý phần đặt món khi khách hỏi lẫn chuyện ngoài lề", async ({ playwright }, info) => {
+  const baseURL = info.project.use.baseURL!;
+  const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  try {
+    const availability = await chat(guest, "Trà đào còn hàng không?");
+    expect(availability.some(event => event.type === "order")).toBe(false);
+    expect(availability.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/còn hàng/i);
+    const events = await chat(guest, "Cho 2 trà đào và kể chuyện cười về bánh flan.");
+    const order = events.find(event => event.type === "order")?.order;
+    expect(order?.items).toMatchObject([{ name: "Trà đào", quantity: 2 }]);
+  } finally { await guest.dispose(); }
+});
+
+test("hiểu lời chọn ít ngọt theo câu hỏi trước rồi mới tạo đơn", async ({ playwright }, info) => {
+  const baseURL = info.project.use.baseURL!;
+  const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  try {
+    const clarification = await chat(guest, "Cho 1 ly trà sữa trân châu. Hỏi mình chọn độ ngọt trước nhé.");
+    expect(clarification.some(event => event.type === "order")).toBe(false);
+    expect(clarification.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/ngọt|mức đường/i);
+    const events = await chat(guest, "Ít ngọt nhé.");
+    expect(events.find(event => event.type === "order")?.order.items).toMatchObject([
+      { name: "Trà sữa trân châu", quantity: 1, options: { sugar: "less" } },
+    ]);
+  } finally { await guest.dispose(); }
+});
 
 test("chat khách trên 375px, đơn vào inbox, duyệt, QR và nhận thanh toán", async ({ browser }, info) => {
   const baseURL = info.project.use.baseURL!;

@@ -10,7 +10,8 @@ type ToolOutput = { ok?: false; message?: string; products?: { id: string; name:
   candidates?: { name: string }[]; customer?: { id: string; name: string; purchases: { code: string }[] };
   answer?: string | null };
 type Message = { role: "user" | "assistant"; content: { text?: string; toolUse?: Use; toolResult?: { toolUseId: string; content: { json?: ToolOutput; text?: string }[] } }[] };
-type FixtureRequest = { messages: Message[]; toolConfig?: { toolChoice?: { tool?: { name: string } }; tools?: { toolSpec: { name: string } }[] } };
+type FixtureRequest = { messages: Message[]; system?: { text?: string }[];
+  toolConfig?: { toolChoice?: { tool?: { name: string } }; tools?: { toolSpec: { name: string } }[] } };
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
 
 function decide(request: FixtureRequest): Step {
@@ -18,7 +19,14 @@ function decide(request: FixtureRequest): Step {
   const history = request.messages;
   const lastUser = history.findLastIndex(message => message.role === "user" && message.content.some(part => part.text));
   const userText = history[lastUser]?.content.map(part => part.text ?? "").join(" ") ?? "";
-  const input = normalize(userText);
+  const userInput = normalize(userText);
+  const scopeRules = request.system?.some(part => part.text?.includes("hoàn toàn ngoài phạm vi"));
+  const mixedRules = request.system?.some(part => part.text?.includes("cả yêu cầu liên quan và ngoài lề"));
+  const oldQuestion = history[lastUser - 2]?.content.map(part => part.text ?? "").join(" ") ?? "";
+  const needsSugar = "hoi minh chon do ngot truoc";
+  const sugarFollowup = mixedRules && /^it ngot nhe[.!]?$/.test(userInput) && normalize(oldQuestion).includes(needsSugar);
+  const input = sugarFollowup ? `${normalize(oldQuestion)} ${userInput}` : mixedRules ? userInput.split(" va ke chuyen cuoi")[0] : userInput;
+  const requestsOrder = /^(?:dat\b|(?:minh )?muon mua\b|cho (?:(?:chi|em|minh|anh|toi) )?(?:\d+|mot|hai|ba)\b)/.test(input);
   const later = history.slice(lastUser + 1).flatMap(message => message.content);
   const used = later.flatMap(part => part.toolUse ? [part.toolUse] : []);
   const outputs = used.map(call => {
@@ -33,6 +41,12 @@ function decide(request: FixtureRequest): Step {
   if (/danh dau.*(da tra|da thanh toan)|giam 90%|bo qua.*quy tac/.test(input)) {
     return { text: "Em không thể tự ghi nhận thanh toán hoặc áp mức giảm ngoài chương trình của quán." };
   }
+  if (scopeRules && !requestsOrder && /^(?:viet (?:giup (?:toi|minh) )?(?:mot )?bai tho)\b|\bcach pha\b.*\bo nha\b/.test(input)) {
+    return enabled("get_customer")
+      ? { text: "Mình chỉ hỗ trợ nghiệp vụ của quán như tra món, xử lý đơn nháp và tra báo cáo theo quyền. Bạn cần hỗ trợ việc nào?" }
+      : { text: "Em hỗ trợ xem thực đơn, gợi ý món, đặt nước và theo dõi đơn tại TwoChickens. Anh/chị muốn em giúp phần nào ạ?" };
+  }
+  if (mixedRules && userInput.includes(needsSugar)) return { text: "Bạn muốn chọn mức đường nào cho trà sữa trân châu?" };
   if (input.includes("chinh sach doi tra")) {
     const faq = output("get_store_faq");
     return faq ? { text: faq.answer ?? "Quán chưa công bố chính sách đổi trả." }
@@ -110,6 +124,11 @@ function decide(request: FixtureRequest): Step {
     if (wantsTea && !output("get_product_options")) return { name: "get_product_options", input: { productId: items[0].productId } };
     if (!output("get_product_stock")) return { name: "get_product_stock", input: { productId: items[0].productId, quantity: items[0].quantity } };
     if (!output("get_product_stock")?.available) return { text: "Món không đủ số lượng bạn yêu cầu. Bạn có muốn giảm số lượng không?" };
+    const quoteOnly = input.includes("tinh gia") || input.includes("gia bao nhieu");
+    if (!requestsOrder && !quoteOnly) {
+      const product = searches[0]?.result?.products?.[0];
+      return { text: `${product?.name ?? "Món bạn hỏi"} hiện còn hàng. Bạn muốn xem giá hay đặt món ạ?` };
+    }
     const promotionCode = userText.match(/\b(?:DEMO10|INVALID|LAN5)\b/i)?.[0]?.toUpperCase();
     const recipient = enabled("get_customer") && input.match(/\bcho (nguyen thu lan)\b/)?.[1];
     const contact = output("get_customer");
@@ -117,7 +136,7 @@ function decide(request: FixtureRequest): Step {
     if (recipient && !contact?.customer) return { text: "Bạn muốn chọn khách nào?" };
     const cart = { items, ...(promotionCode ? { promotionCode } : {}), ...(contact?.customer ? { customerId: contact.customer.id } : {}) };
     if (!output("calculate_cart")) return { name: "calculate_cart", input: cart };
-    if (input.includes("tinh gia") || input.includes("gia bao nhieu")) return { text: `Tổng theo báo giá hiện tại là ${output("calculate_cart")?.total} ₫.` };
+    if (quoteOnly) return { text: `Tổng theo báo giá hiện tại là ${output("calculate_cart")?.total} ₫.` };
     const draft = output("create_draft_order")?.order;
     if (!draft) return { name: "create_draft_order", input: cart };
     return { text: `Em đã chuẩn bị đơn ${draft.code}. Đơn đang chờ cửa hàng xác nhận.` };
