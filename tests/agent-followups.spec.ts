@@ -35,3 +35,37 @@ test("the seller can resolve a duplicate name and ask for a sales date range", a
   await expect(log).toContainText(/Từ 2020-01-01 đến 2020-01-31 có 0 đơn đã thanh toán/);
   await expect(actions).toContainText("Đọc báo cáo");
 });
+
+test("the storefront uses catalog filters and the policy saved by the owner", async ({ page, browser, baseURL }) => {
+  const owner = await browser.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL! } });
+  try {
+    expect((await owner.request.post("/api/auth/login", { data: { email: "owner@quanha.local", password: "QuanHa-demo-owner!" } })).ok()).toBe(true);
+    const settings = await owner.newPage();
+    await settings.goto("/settings/store");
+    const policy = "Khách liên hệ quầy để cửa hàng kiểm tra món và hỗ trợ.";
+    await settings.getByLabel("Chính sách đổi trả").fill(policy);
+    await settings.getByRole("button", { name: "Lưu cài đặt" }).click();
+    await expect(settings.getByRole("status")).toContainText("Đã lưu thông tin cửa hàng.");
+
+    await page.goto("/shop/quan-ha");
+    const launcher = page.getByRole("button", { name: "Mở trợ lý TwoChickens" });
+    if (await launcher.count()) await launcher.click();
+    await send(page, "Quán có chính sách đổi trả như thế nào?");
+    const log = page.getByRole("log");
+    await expect(log).toContainText(policy);
+    await send(page, "Tìm trà trái cây dưới 40.000 đồng, có tùy chọn ít ngọt và còn hàng.");
+    await expect(log).toContainText("Trà đào");
+    await expect(log).not.toContainText("Trà vải");
+  } finally { await owner.close(); }
+});
+
+test("the seller can prepare a draft with the promotion assigned to a customer", async ({ page, baseURL }) => {
+  const response = await page.request.post("/api/auth/login", { headers: { Origin: baseURL! },
+    data: { email: "owner@quanha.local", password: "QuanHa-demo-owner!" } });
+  expect(response.ok()).toBe(true);
+  await page.goto("/assistant");
+  await send(page, "Đặt 1 trà sữa trân châu cho Nguyễn Thu Lan, áp mã LAN5.");
+  const order = page.getByRole("region", { name: "Đơn hàng trong hội thoại" });
+  await expect(order).toContainText("Giảm LAN5");
+  await expect(order).toContainText("30.000");
+});

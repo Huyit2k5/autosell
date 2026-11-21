@@ -50,6 +50,13 @@
       "when": 1795243657276,
       "tag": "0006_customer_purchase_history",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795245377962,
+      "tag": "0007_customer_promotions_and_store_faq",
+      "breakpoints": true
     }
   ]
 }

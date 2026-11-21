@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { CartItem, Options, Product } from "../lib/domain";
 import { catalog } from "./catalog";
 import { db } from "./db";
-import { priceCart } from "./pricing";
+import { configureProduct, priceCart } from "./pricing";
 import { stores } from "./schema";
 
 const suggestionsLimit = 3;
@@ -16,17 +16,15 @@ function cheapest(menu: Product[], quantity: number, budget: number, options: Op
   choices[0] = [{ items: [], total: 0 }];
   for (const product of menu) {
     if (!quantity || !product.stock) continue;
-    if (Object.entries(options).some(([code, value]) =>
-      !product.groups.some(group => group.code === code && group.choices.some(choice => choice.code === value)))) continue;
-
-    const [line] = priceCart([{ productId: product.id, quantity: 1, options }], [product], true).items;
+    const configuration = configureProduct(product, options);
+    if (configuration.error) continue;
     const next = choices.map(previous => [...previous]);
     for (const [count, combinations] of choices.entries()) {
       for (let added = 1; added <= Math.min(quantity - count, product.stock); added++) {
         for (const choice of combinations) {
-          const total = choice.total + line.unitPrice * added;
+          const total = choice.total + configuration.unitPrice * added;
           if (total > budget) break;
-          next[count + added].push({ total, items: [...choice.items, { productId: product.id, quantity: added, options: line.options }] });
+          next[count + added].push({ total, items: [...choice.items, { productId: product.id, quantity: added, options: configuration.options }] });
         }
       }
     }

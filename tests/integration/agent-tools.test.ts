@@ -151,3 +151,69 @@ it("counts payments across inclusive Vietnam dates and restricts the report to t
   await expect(invoke("owner", "get_sales_summary", { from: range.from })).rejects.toThrow();
   await expect(invoke("staff", "get_sales_summary", range)).rejects.toThrow("Tool is not allowed");
 });
+
+it("filters by group, configured unit price, and stock before ranking products", async () => {
+  const filters = { category: "Trà trái cây", minPrice: 36000, maxPrice: 39000, options: { sugar: "less", size: "l" } };
+  expect(await invoke("first", "search_products", { filters, inStock: true })).toMatchObject({ ambiguous: false,
+    products: [{ sku: "TC01", price: 37000, available: true, selectedOptions: { sugar: "less", size: "l" } }],
+  });
+  expect(await invoke("first", "search_products", { query: "tra vai", filters })).toMatchObject({
+    products: [{ sku: "TC02", price: 39000, available: false }],
+  });
+  expect(await invoke("first", "search_products", { filters: { ...filters, minPrice: 0, maxPrice: 36999 }, inStock: true })).toMatchObject({ products: [] });
+  await expect(invoke("first", "search_products", { filters: { minPrice: 80000, maxPrice: 30000 } })).rejects.toThrow();
+});
+
+it("applies guest promotions only to the matching session and pickup name", async () => {
+  const { db } = await import("../../src/server/db");
+  const { customers, guestSessions, stores } = await import("../../src/server/schema");
+  const { placeOrder, quoteCart, savePromotion } = await import("../../src/server/orders");
+  const [store] = await db.select().from(stores).where(eq(stores.slug, "quan-ha"));
+  const guestHash = randomUUID(), outsider = randomUUID();
+  await db.insert(guestSessions).values([guestHash, outsider].map(hash => ({ hash, expires: new Date(Date.now() + 3600000) })));
+  const [customer] = await db.insert(customers).values({ storeId: store.id, guestHash, name: "Vy ưu đãi", searchName: "vy uu dai" }).returning();
+  const [product] = (await invoke("first", "search_products", { query: "tra dao" }) as { products: { id: string }[] }).products;
+  const items = [{ productId: product.id, quantity: 1, options: {} }];
+  const code = `VIP-${randomUUID().slice(0, 8).toUpperCase()}`;
+  const startAt = new Date(Date.now() - 1000), endAt = new Date(Date.now() + 3600000);
+  await savePromotion(store.id, { code, type: "FIXED", value: 5000, minSpend: 25000, startAt, endAt, isActive: true, customerId: customer.id });
+  expect(await invoke("first", "get_applicable_promotions", { customerName: customer.name, items })).toMatchObject({ promotions: [] });
+  await expect(invoke("first", "get_applicable_promotions", { customerId: customer.id, items })).rejects.toThrow();
+  const quote = await quoteCart(store.slug, items, code, { guestHash });
+  expect(quote).toMatchObject({ subtotal: 32000, discount: 5000, total: 27000 });
+  expect(await quoteCart(store.slug, items, code, { guestHash: outsider, customerName: customer.name })).toMatchObject({ discount: 0 });
+  const input = { items, promotionCode: code, customerName: customer.name, note: "", requestKey: randomUUID(), quote: quote.quote };
+  await expect(placeOrder(store.slug, outsider, input)).rejects.toMatchObject({ status: 422 });
+  await expect(placeOrder(store.slug, guestHash, { ...input, customerName: "Tên khác" })).rejects.toMatchObject({ status: 422 });
+  expect(await placeOrder(store.slug, guestHash, input)).toMatchObject({ total: 27000, promotionCode: code });
+});
+
+it("rechecks the targeted promotion before approving a seller draft", async () => {
+  const { db } = await import("../../src/server/db");
+  const { customers, stores, users } = await import("../../src/server/schema");
+  const { savePromotion } = await import("../../src/server/orders");
+  const { confirmDraft, issueApprovalNonce } = await import("../../src/server/payment/approval");
+  const [store] = await db.select().from(stores).where(eq(stores.slug, "quan-ha"));
+  const [owner] = await db.select().from(users).where(eq(users.email, "owner@quanha.local"));
+  const [lan, other] = await db.insert(customers).values([
+    { storeId: store.id, name: "Lan ưu đãi riêng", searchName: "lan uu dai rieng" },
+    { storeId: store.id, name: "Minh ưu đãi riêng", searchName: "minh uu dai rieng" },
+  ]).returning();
+  const [product] = (await invoke("owner", "search_products", { query: "tra dao" }) as { products: { id: string }[] }).products;
+  const items = [{ productId: product.id, quantity: 1, options: {} }];
+  const code = `LAN-${randomUUID().slice(0, 8).toUpperCase()}`;
+  const offer = { code, type: "FIXED", value: 5000, minSpend: 25000, startAt: new Date(Date.now() - 1000),
+    endAt: new Date(Date.now() + 3600000), isActive: true, customerId: lan.id } as const;
+  await savePromotion(store.id, offer);
+  expect(await invoke("owner", "get_applicable_promotions", { items, customerId: lan.id })).toMatchObject({ promotions: [{ code, discount: 5000 }] });
+  expect(await invoke("owner", "get_applicable_promotions", { items, customerId: other.id })).toMatchObject({ promotions: [] });
+  expect(await invoke("owner", "calculate_cart", { items, customerId: lan.id, promotionCode: code })).toMatchObject({ total: 27000 });
+  const { order } = await invoke("owner", "create_draft_order", { items, customerId: lan.id, promotionCode: code }) as { order: Order };
+  const nonce = await issueApprovalNonce(owner, order.id, order.version);
+  process.env.PAYMENT_MODE = "mock";
+  process.env.PAYMENT_WEBHOOK_SECRET = "agent-promotion-integration-only";
+  await savePromotion(store.id, { ...offer, customerId: other.id });
+  await expect(confirmDraft(owner, order.id, order.version, nonce.approval_nonce)).rejects.toMatchObject({ status: 409 });
+  await savePromotion(store.id, offer);
+  await expect(confirmDraft(owner, order.id, order.version, nonce.approval_nonce)).resolves.toMatchObject({ status: "PAYMENT_PENDING", total: 27000 });
+});

@@ -2,9 +2,9 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/client";
-import type { Store } from "@/lib/domain";
+import type { StoreSettingsData } from "@/lib/domain";
 
-export function StoreSettings({ initial }: { initial: Store }) {
+export function StoreSettings({ initial }: { initial: StoreSettingsData }) {
   const router = useRouter();
   const [form, setForm] = useState(initial);
   const [message, setMessage] = useState("");
@@ -16,7 +16,9 @@ export function StoreSettings({ initial }: { initial: Store }) {
     setMessage("");
     setProblem("");
     try {
-      setForm(await api<Store>("/api/store/settings", "PATCH", form));
+      setForm(await api<StoreSettingsData>("/api/store/settings", "PATCH", {
+        ...form, deliveryPolicy: form.deliveryPolicy?.trim() || null, returnsPolicy: form.returnsPolicy?.trim() || null,
+      }));
       setMessage("Đã lưu thông tin cửa hàng.");
       router.refresh();
     } catch (error) { setProblem(errorMessage(error)); }
@@ -28,6 +30,10 @@ export function StoreSettings({ initial }: { initial: Store }) {
       <label>Tên cửa hàng<input value={form.name} minLength={2} maxLength={60} required onChange={event => setForm({ ...form, name: event.target.value })} /></label>
       <label>Địa chỉ nhận đồ<input value={form.address} minLength={2} maxLength={200} required onChange={event => setForm({ ...form, address: event.target.value })} /></label>
       <label>Giờ tham khảo<input value={form.hours} minLength={2} maxLength={60} required onChange={event => setForm({ ...form, hours: event.target.value })} /></label>
+      <label>Chính sách giao hàng<textarea rows={3} maxLength={2000} value={form.deliveryPolicy ?? ""}
+        onChange={event => setForm({ ...form, deliveryPolicy: event.target.value })} /></label>
+      <label>Chính sách đổi trả<textarea rows={3} maxLength={2000} value={form.returnsPolicy ?? ""}
+        onChange={event => setForm({ ...form, returnsPolicy: event.target.value })} /></label>
       <div className="setting-state"><label className="check-label"><input type="checkbox" checked={form.accepting}
         onChange={event => setForm({ ...form, accepting: event.target.checked })} /> Nhận đơn mới</label>
         <p>Quán vẫn xử lý các đơn đang chờ khi tạm dừng nhận đơn mới.</p></div>

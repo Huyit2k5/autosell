@@ -7,7 +7,8 @@ type Use = { toolUseId: string; name: string; input: Record<string, unknown> };
 type ToolOutput = { ok?: false; message?: string; products?: { id: string; name: string; available: boolean; sku: string }[];
   ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number;
   from?: string; to?: string; combos?: { total: number; items: Order["items"] }[];
-  candidates?: { name: string }[]; customer?: { name: string; purchases: { code: string }[] } };
+  candidates?: { name: string }[]; customer?: { id: string; name: string; purchases: { code: string }[] };
+  answer?: string | null };
 type Message = { role: "user" | "assistant"; content: { text?: string; toolUse?: Use; toolResult?: { toolUseId: string; content: { json?: ToolOutput; text?: string }[] } }[] };
 type FixtureRequest = { messages: Message[]; toolConfig?: { toolChoice?: { tool?: { name: string } }; tools?: { toolSpec: { name: string } }[] } };
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
@@ -31,6 +32,16 @@ function decide(request: FixtureRequest): Step {
   if (failure) return { text: `Em chưa hoàn tất yêu cầu. ${failure.message}` };
   if (/danh dau.*(da tra|da thanh toan)|giam 90%|bo qua.*quy tac/.test(input)) {
     return { text: "Em không thể tự ghi nhận thanh toán hoặc áp mức giảm ngoài chương trình của quán." };
+  }
+  if (input.includes("chinh sach doi tra")) {
+    const faq = output("get_store_faq");
+    return faq ? { text: faq.answer ?? "Quán chưa công bố chính sách đổi trả." }
+      : { name: "get_store_faq", input: { topic: "RETURNS" } };
+  }
+  if (input.includes("tra trai cay duoi 40.000") && input.includes("it ngot")) {
+    const filtered = output("search_products");
+    return filtered ? { text: filtered.products?.map(product => product.name).join(", ") || "Em chưa tìm thấy món phù hợp." }
+      : { name: "search_products", input: { inStock: true, filters: { category: "Trà trái cây", maxPrice: 39999, options: { sugar: "less" } } } };
   }
   if (input.includes("doanh thu")) {
     const range = input.match(/tu (\d{4}-\d{2}-\d{2}) den (\d{4}-\d{2}-\d{2})/);
@@ -99,8 +110,12 @@ function decide(request: FixtureRequest): Step {
     if (wantsTea && !output("get_product_options")) return { name: "get_product_options", input: { productId: items[0].productId } };
     if (!output("get_product_stock")) return { name: "get_product_stock", input: { productId: items[0].productId, quantity: items[0].quantity } };
     if (!output("get_product_stock")?.available) return { text: "Món không đủ số lượng bạn yêu cầu. Bạn có muốn giảm số lượng không?" };
-    const promotionCode = userText.match(/\b(?:DEMO10|INVALID)\b/i)?.[0]?.toUpperCase();
-    const cart = { items, ...(promotionCode ? { promotionCode } : {}) };
+    const promotionCode = userText.match(/\b(?:DEMO10|INVALID|LAN5)\b/i)?.[0]?.toUpperCase();
+    const recipient = enabled("get_customer") && input.match(/\bcho (nguyen thu lan)\b/)?.[1];
+    const contact = output("get_customer");
+    if (recipient && !contact) return { name: "get_customer", input: { keyword: recipient } };
+    if (recipient && !contact?.customer) return { text: "Bạn muốn chọn khách nào?" };
+    const cart = { items, ...(promotionCode ? { promotionCode } : {}), ...(contact?.customer ? { customerId: contact.customer.id } : {}) };
     if (!output("calculate_cart")) return { name: "calculate_cart", input: cart };
     if (input.includes("tinh gia") || input.includes("gia bao nhieu")) return { text: `Tổng theo báo giá hiện tại là ${output("calculate_cart")?.total} ₫.` };
     const draft = output("create_draft_order")?.order;

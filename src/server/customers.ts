@@ -1,19 +1,35 @@
 import { and, asc, desc, eq, exists, inArray, sql } from "drizzle-orm";
 import { normalize } from "../lib/domain";
-import { db, type Transaction } from "./db";
+import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
 import { customers, orderItems, orders, payments } from "./schema";
 
 const anonymousName = "Khách chat";
 export const customerSearchName = (name: string) => normalize(name).trim().replace(/\s+/g, " ");
 
+export async function storeCustomer(source: Database, storeId: string, customerId: string) {
+  const [customer] = await source.select({ id: customers.id, name: customers.name }).from(customers)
+    .where(and(eq(customers.storeId, storeId), eq(customers.id, customerId)));
+  if (!customer) throw new AppError(404, "Không tìm thấy khách tại cửa hàng này.");
+  return customer;
+}
+
+export async function guestCustomer(source: Database, storeId: string, guestHash: string, name?: string) {
+  const matches = await source.select({ id: customers.id, name: customers.name }).from(customers)
+    .where(and(eq(customers.storeId, storeId), eq(customers.guestHash, guestHash),
+      name === undefined ? undefined : eq(customers.searchName, customerSearchName(name)))).limit(2);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export async function customerForOrder(tx: Transaction, storeId: string, guestHash: string | null,
   input: { customerName?: string; customerId?: string }, previous?: { customerId: string | null; customerName: string }) {
   if (input.customerId) {
-    const [customer] = await tx.select({ id: customers.id, name: customers.name }).from(customers)
-      .where(and(eq(customers.storeId, storeId), eq(customers.id, input.customerId)));
-    if (!customer) throw new AppError(404, "Không tìm thấy khách tại cửa hàng này.");
+    const customer = await storeCustomer(tx, storeId, input.customerId);
     return { customerId: customer.id, customerName: customer.name };
+  }
+  if (!input.customerName && !previous && guestHash) {
+    const customer = await guestCustomer(tx, storeId, guestHash);
+    if (customer) return { customerId: customer.id, customerName: customer.name };
   }
 
   const name = input.customerName ?? previous?.customerName ?? anonymousName;

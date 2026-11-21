@@ -1,33 +1,43 @@
 import { tool, type ToolSet } from "ai";
-import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { localDate } from "../../lib/domain";
+import { CATEGORIES, localDate } from "../../lib/domain";
 import { searchProducts } from "../../lib/product-search";
-import { catalog } from "../catalog";
+import { catalog, storeFaq } from "../catalog";
 import { getCustomer } from "../customers";
-import { db } from "../db";
 import { latestChatOrder, saveDraft, type ChatActor } from "../drafts";
 import { AppError } from "../errors";
-import { getOrder, quoteCart, salesReport } from "../orders";
-import { promotionAmount } from "../pricing";
+import { applicablePromotions, getOrder, quoteCart, salesReport, type PromotionCustomer } from "../orders";
+import { configureProduct } from "../pricing";
 import { recommendCombos } from "../recommendations";
-import { promotions } from "../schema";
-import { cart, cartQuote, day, options, promotionCode, uuid } from "../validation";
+import { cart, customerName, day, faqTopic, options, promotionCode, uuid } from "../validation";
 import { allowedTools, type AgentTool } from "./policies";
 
 const reference = z.union([uuid, z.string().regex(/^QH-[0-9A-F]{10}$/)]);
 const productId = z.strictObject({ productId: uuid });
+const unitPrice = z.number().int().min(0).max(100000000);
+const productFilters = z.strictObject({ category: z.enum(CATEGORIES).optional(), minPrice: unitPrice.optional(),
+  maxPrice: unitPrice.optional(), options: options.optional() })
+  .refine(({ minPrice, maxPrice }) => minPrice === undefined || maxPrice === undefined || minPrice <= maxPrice,
+    "Giá thấp nhất phải nhỏ hơn hoặc bằng giá cao nhất.");
 
 export type ToolObserver = (name: AgentTool, callId: string, input: unknown, run: () => Promise<unknown>) => Promise<unknown>;
 
 export function createTools(actor: ChatActor, conversationId: string, requestId: string, observe: ToolObserver) {
+  const selectedCustomer = uuid.optional().describe("ID khách đã được xác định qua get_customer");
   const guestDraft = z.strictObject({
     items: cart, promotionCode: promotionCode.nullable().optional(),
-    customerName: z.string().trim().min(1).max(60).optional(), note: z.string().trim().max(200).optional(),
+    customerName: customerName.optional(), note: z.string().trim().max(200).optional(),
   });
   const draftInput = actor.kind === "SELLER"
-    ? guestDraft.extend({ customerId: uuid.optional().describe("ID khách đã được xác định qua get_customer") })
+    ? guestDraft.extend({ customerId: selectedCustomer })
     : guestDraft;
+  const promotionInput = actor.kind === "SELLER"
+    ? z.strictObject({ items: cart, customerId: selectedCustomer })
+    : z.strictObject({ items: cart, customerName: customerName.optional().describe("Tên nhận đồ do khách cung cấp trong phiên này, nếu có") });
+  function pricingCustomer(input: { customerId?: string; customerName?: string }): PromotionCustomer | undefined {
+    if (actor.kind === "CUSTOMER") return { guestHash: actor.guestHash, customerName: input.customerName };
+    if (input.customerId) return { customerId: input.customerId };
+  }
   function define<S extends z.ZodType>(name: AgentTool, description: string, schema: S, action: (input: z.output<S>) => Promise<unknown>) {
     return tool({ description, inputSchema: schema, execute: (input, { toolCallId }) => observe(name, toolCallId, input, () => action(schema.parse(input))) });
   }
@@ -37,13 +47,24 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
     return match;
   }
   const tools = {
-    search_products: define("search_products", "Tìm món đang bán theo tên hoặc SKU, hỗ trợ từ viết tắt. Nếu ambiguous=true, hỏi khách chọn ứng viên.",
-      z.strictObject({ query: z.string().trim().max(100), inStock: z.boolean().optional(), limit: z.number().int().min(1).max(10).optional() }),
-      async ({ query, inStock, limit }) => {
+    search_products: define("search_products", "Tìm món theo tên, SKU hoặc từ viết tắt. Bỏ query để duyệt theo bộ lọc. Có thể lọc nhóm món, khoảng giá VND cho một phần và mã tùy chọn (size m/l, sugar và ice normal/less/none). Giá gồm phụ thu tùy chọn. Dùng inStock=true để chỉ lấy món còn hàng. Nếu ambiguous=true, hỏi lại.",
+      z.strictObject({ query: z.string().trim().max(100).optional(), inStock: z.boolean().optional(),
+        filters: productFilters.optional(), limit: z.number().int().min(1).max(10).optional() }),
+      async ({ query = "", inStock, filters, limit }) => {
         const menu = await catalog(actor.storeId);
-        const matches = searchProducts(inStock ? menu.filter(item => item.stock > 0) : menu, query, limit);
-        return { ambiguous: matches.ambiguous, products: matches.products.map(({ id, sku, name, price, stock, category }) => ({
-          id, sku, name, price, category, available: stock > 0, ...(actor.kind === "SELLER" ? { stock } : {}),
+        const { category, minPrice, maxPrice, options: requested } = filters ?? {};
+        const useConfiguredPrice = requested !== undefined || minPrice !== undefined || maxPrice !== undefined;
+        const filtered = menu.flatMap(product => {
+          if (inStock && product.stock <= 0 || category && product.category !== category) return [];
+          const configuration = useConfiguredPrice ? configureProduct(product, requested ?? {}) : undefined;
+          if (configuration?.error) return [];
+          const price = configuration?.unitPrice ?? product.price;
+          if (price < (minPrice ?? 0) || price > (maxPrice ?? Infinity)) return [];
+          return [{ ...product, price, selectedOptions: configuration?.options, optionLabels: configuration?.labels }];
+        });
+        const matches = searchProducts(filtered, query, limit);
+        return { ambiguous: matches.ambiguous, products: matches.products.map(({ id, sku, name, price, stock, category, selectedOptions, optionLabels }) => ({
+          id, sku, name, price, category, selectedOptions, optionLabels, available: stock > 0, ...(actor.kind === "SELLER" ? { stock } : {}),
         })) };
       }),
     get_product_options: define("get_product_options", "Đọc mã và phụ thu của tùy chọn hợp lệ cho một món.", productId,
@@ -54,20 +75,15 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         const { id, name, stock } = await product(productId);
         return { id, name, available: stock >= quantity, ...(actor.kind === "SELLER" ? { stock } : {}) };
       }),
-    get_applicable_promotions: define("get_applicable_promotions", "Liệt kê các mã giảm giá đang có hiệu lực và mức giảm của giỏ hàng.",
-      z.strictObject({ items: cart }), async ({ items }) => {
-        const quote = await quoteCart(actor.slug, items);
-        const active = await db.select().from(promotions).where(and(eq(promotions.storeId, actor.storeId), eq(promotions.isActive, true)))
-          .orderBy(asc(promotions.code)).limit(100);
-        const now = new Date();
-        return { subtotal: quote.subtotal, promotions: active.map(offer => ({ code: offer.code, discount: promotionAmount(offer, quote.subtotal, now) }))
-          .filter(offer => offer.discount > 0) };
-      }),
-    calculate_cart: define("calculate_cart", "Tính giá giỏ bằng backend. Chỉ dùng mã khuyến mãi và mã tùy chọn đã xác minh.", cartQuote,
-      async ({ items, promotionCode }) => {
-        const { quote: _, ...result } = await quoteCart(actor.slug, items, promotionCode);
+    get_applicable_promotions: define("get_applicable_promotions", "Liệt kê các mã phù hợp với giỏ hàng và khách đã xác định trong cửa hàng. Người bán có thể truyền customerId do get_customer trả về.",
+      promotionInput, async ({ items, ...identity }) => applicablePromotions(actor.slug, items, pricingCustomer(identity))),
+    calculate_cart: define("calculate_cart", "Tính giá giỏ. Dùng mã đã xác minh và giữ cùng thông tin khách khi tính ưu đãi riêng.",
+      promotionInput.extend({ promotionCode: promotionCode.optional() }), async ({ items, promotionCode, ...identity }) => {
+        const { quote: _, ...result } = await quoteCart(actor.slug, items, promotionCode, pricingCustomer(identity));
         return result;
       }),
+    get_store_faq: define("get_store_faq", "Đọc thông tin công khai đã cấu hình của quán về nhận tại quầy (PICKUP), giờ mở cửa (HOURS), giao hàng (DELIVERY), đổi trả (RETURNS), thanh toán (PAYMENT). Khi answer=null, báo quán chưa công bố chính sách.",
+      z.strictObject({ topic: faqTopic }), ({ topic }) => storeFaq(actor.storeId, topic)),
     recommend_combos: define("recommend_combos", "Tư vấn tối đa 3 combo còn hàng theo ngân sách VND và số lượng đồ uống, bánh. Giá chưa áp khuyến mãi. Mã tùy chọn đồ uống thường dùng: size m/l, sugar và ice normal/less/none. Chỉ đọc dữ liệu, không đặt món.",
       z.strictObject({ budget: z.number().int().min(1).max(100000000), drinks: z.number().int().min(0).max(10),
         snacks: z.number().int().min(0).max(10), drinkOptions: options.optional() })

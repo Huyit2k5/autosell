@@ -73,10 +73,11 @@ export async function saveDraft(actor: ChatActor, conversationId: string, reques
     if (!store?.accepting) throw new AppError(409, "Quán đang tạm dừng nhận đơn.");
     await lockCartProducts(tx, store.id, [...quantities(input.items).keys()]);
     const promotionCode = input.promotionCode === undefined ? draft?.promotionCode : input.promotionCode;
-    const quote = await priceStoreCart(store, input.items, promotionCode ?? undefined, tx, true);
+    const customer = await customerForOrder(tx, store.id, actor.kind === "CUSTOMER" ? actor.guestHash : draft?.guestHash ?? null, input, draft);
+    const quote = await priceStoreCart(store, input.items, { promotionCode, customerId: customer.customerId, lockPromotion: true }, tx);
     if (quote.warnings.length) throw new AppError(422, quote.warnings[0]);
     const details = {
-      ...await customerForOrder(tx, store.id, actor.kind === "CUSTOMER" ? actor.guestHash : draft?.guestHash ?? null, input, draft),
+      ...customer,
       note: input.note ?? draft?.note ?? "",
       subtotal: quote.subtotal, discount: quote.discount, total: quote.total, promotionCode: quote.promotionCode,
     };

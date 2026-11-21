@@ -42,6 +42,7 @@ export interface Store {
   hours: string;
   accepting: boolean;
 }
+export type StoreSettingsData = Store & { deliveryPolicy: string | null; returnsPolicy: string | null };
 export interface CartItem {
   productId: string;
   quantity: number;

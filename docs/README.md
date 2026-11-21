@@ -89,3 +89,11 @@ Chạy `npm run ai:smoke` với `AWS_PROFILE`, `AWS_REGION` và `BEDROCK_MODEL_I
 Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.
 
 `npm run ai:eval` chạy 30 ca và xuất `test-results/autosell-eval.md`. Mặc định Playwright và eval dùng fixture Bedrock cục bộ để kiểm tra luồng ứng dụng. Đặt `TEST_BEDROCK_LIVE=1` để chạy với mô hình Bedrock đã cấu hình và đo chất lượng xử lý ngôn ngữ thực tế. Dùng DB demo mới cho mỗi lần đo vì bộ test tạo đơn và thay đổi tồn kho.
+
+## Khuyến mãi theo khách và FAQ
+
+`npm run db:demo` tạo mã `LAN5` cho hồ sơ Nguyễn Thu Lan. Trong **Trợ lý**, thử “Đặt 1 trà sữa trân châu cho Nguyễn Thu Lan, áp mã LAN5”. Khách trên trang đặt món nhận ưu đãi theo hồ sơ đã gắn với phiên khách. Khi phiên có nhiều hồ sơ, tên nhận đồ xác định hồ sơ trong phiên đó.
+
+Chủ quán có thể tạo hoặc cập nhật mã bằng `POST /api/store/promotions` với các trường `code`, `customerId`, `type` (`FIXED` hoặc `PERCENT`), `value`, `minSpend`, `startAt`, `endAt` và `isActive`. Truyền `customerId: null` cho ưu đãi công khai. `startAt` và `endAt` dùng thời gian ISO 8601 có múi giờ. API dùng phiên đăng nhập của chủ quán.
+
+Trong **Cài đặt quán**, điền chính sách giao hàng và đổi trả để trợ lý trả lời từ nội dung cửa hàng đã lưu. Khi chính sách đổi trả để trống, trợ lý báo cửa hàng chưa công bố chính sách đó.

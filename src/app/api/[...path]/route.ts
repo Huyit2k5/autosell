@@ -7,7 +7,7 @@ import { conversationActions, getChatState } from "@/server/agent/conversations"
 import { openChat } from "@/server/agent/runner";
 import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
-import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, trackedOrder } from "@/server/orders";
+import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
 import { paymentDetails, receivePaymentWebhook, retryPayment, simulatePayment } from "@/server/payment/service";
 import * as verify from "@/server/validation";
@@ -91,10 +91,11 @@ async function route(request: NextRequest, { params }: Context) {
       }
       if (method === "POST" && operation === "quote" && !subId) {
         const input = await body(request);
-        const { items, promotionCode } = Array.isArray(input) ? { items: verify.cart.parse(input), promotionCode: undefined } : verify.cartQuote.parse(input);
+        const { items, promotionCode, customerName } = Array.isArray(input) ? { items: verify.cart.parse(input), promotionCode: undefined, customerName: undefined } :
+          verify.cartQuote.extend({ customerName: verify.customerName.optional() }).parse(input);
         const current = await guest(request);
         if (!current) await limit(`guest-start:${clientKey(request)}`, 100, 600);
-        const quote = await quoteCart(id, items, promotionCode);
+        const quote = await quoteCart(id, items, promotionCode, current ? { guestHash: current.hash, customerName } : undefined);
         const session = current ?? (await guest(request, true))!;
         const response = respond(quote);
         if (session.newToken) setCookie(response, GUEST_COOKIE, session.newToken, GUEST_AGE, request);
@@ -189,6 +190,10 @@ async function route(request: NextRequest, { params }: Context) {
       const user = await requireSeller(request, true);
       if (method === "GET") return respond(await storeForSeller(user.storeId));
       if (method === "PATCH") return respond(await updateStore(user.storeId, verify.settings.parse(await body(request))));
+    }
+    if (area === "store" && id === "promotions" && !operation && method === "POST") {
+      const user = await requireSeller(request, true);
+      return respond(await savePromotion(user.storeId, verify.promotionSettings.parse(await body(request))));
     }
     if (area === "reports" && id === "daily" && !operation && method === "GET") {
       const user = await requireSeller(request, true);

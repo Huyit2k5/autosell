@@ -12,11 +12,19 @@ export const cart = z.array(z.strictObject({
   options,
 })).min(1).max(30);
 export const promotionCode = z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,24}$/);
+export const customerName = z.string().trim().min(1).max(60);
 export const cartQuote = z.strictObject({ items: cart, promotionCode: promotionCode.optional() });
+const promotionTime = z.iso.datetime({ offset: true }).transform(value => new Date(value));
+export const promotionSettings = z.strictObject({
+  code: promotionCode, customerId: uuid.nullable().default(null), type: z.enum(["FIXED", "PERCENT"]),
+  value: z.number().int().min(1).max(100000000), minSpend: z.number().int().min(0).max(100000000).default(0),
+  startAt: promotionTime, endAt: promotionTime, isActive: z.boolean().default(true),
+}).refine(offer => offer.startAt < offer.endAt && (offer.type !== "PERCENT" || offer.value <= 100),
+  "Kiểm tra lại thời hạn và mức giảm của khuyến mãi.");
 export const checkout = z.object({
   items: cart, quote: z.string().regex(/^[a-f0-9]{64}$/), requestKey: uuid,
   promotionCode: promotionCode.optional(),
-  customerName: z.string().trim().min(1).max(60), note: z.string().trim().max(200).default(""),
+  customerName, note: z.string().trim().max(200).default(""),
 });
 export const credentials = z.object({ email: z.email().max(254), password: z.string().min(1).max(200) });
 export const transition = z.object({
@@ -54,6 +62,9 @@ export const adjustment = z.object({
 export const settings = z.object({
   name: z.string().trim().min(2).max(60), address: z.string().trim().min(2).max(200),
   hours: z.string().trim().min(2).max(60), accepting: z.boolean(),
+  deliveryPolicy: z.string().trim().min(1).max(2000).nullable().optional(),
+  returnsPolicy: z.string().trim().min(1).max(2000).nullable().optional(),
 });
+export const faqTopic = z.enum(["PICKUP", "HOURS", "DELIVERY", "RETURNS", "PAYMENT"]);
 export const day = z.iso.date();
 export const orderStatus = z.custom<keyof typeof STATUSES>(v => typeof v === "string" && Object.hasOwn(STATUSES, v));

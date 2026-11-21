@@ -18,6 +18,8 @@ export const stores = pgTable("stores", {
   address: text().notNull(),
   hours: text().notNull(),
   accepting: boolean().default(true).notNull(),
+  deliveryPolicy: text("delivery_policy"),
+  returnsPolicy: text("returns_policy"),
 });
 export const users = pgTable("users", {
   id: uuid().defaultRandom().primaryKey(),
@@ -124,6 +126,7 @@ export const agentActions = pgTable("agent_actions", {
 export const promotions = pgTable("promotions", {
   id: uuid().defaultRandom().primaryKey(),
   storeId: uuid("store_id").notNull().references(() => stores.id),
+  customerId: uuid("customer_id"),
   code: text().notNull(),
   type: promotionType().notNull(),
   value: integer().notNull(),
@@ -131,7 +134,9 @@ export const promotions = pgTable("promotions", {
   startAt: timestamp("start_at", { withTimezone: true }).notNull(),
   endAt: timestamp("end_at", { withTimezone: true }).notNull(),
   isActive: boolean("is_active").default(true).notNull(),
-}, t => [unique().on(t.storeId, t.code), check("promotion_valid", sql`${t.value} > 0 and ${t.minSpend} >= 0 and
+}, t => [unique().on(t.storeId, t.code),
+  foreignKey({ columns: [t.storeId, t.customerId], foreignColumns: [customers.storeId, customers.id], name: "promotions_store_customer_fk" }),
+  check("promotion_valid", sql`${t.value} > 0 and ${t.minSpend} >= 0 and
   ${t.startAt} < ${t.endAt} and (${t.type} <> 'PERCENT' or ${t.value} <= 100)`)]);
 export const orders = pgTable("orders", {
   id: uuid().defaultRandom().primaryKey(),

@@ -4,7 +4,7 @@ import { allowedTools } from "../../src/server/agent/policies";
 it("exposes only catalog and draft tools to the customer", () => {
   expect(allowedTools({ kind: "CUSTOMER" })).toEqual([
     "search_products", "get_product_options", "get_product_stock", "get_applicable_promotions",
-    "calculate_cart", "recommend_combos", "create_draft_order", "update_draft_order", "get_order",
+    "calculate_cart", "get_store_faq", "recommend_combos", "create_draft_order", "update_draft_order", "get_order",
   ]);
 });
 

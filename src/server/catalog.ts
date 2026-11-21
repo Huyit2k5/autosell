@@ -1,10 +1,10 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { z } from "zod";
-import type { Product } from "../lib/domain";
+import type { Product, StoreSettingsData } from "../lib/domain";
 import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
 import { inventory, inventoryMovements, optionGroups, productOptions, products, stores } from "./schema";
-import type { productInput, settings } from "./validation";
+import type { faqTopic, productInput, settings } from "./validation";
 
 export async function storeBySlug(slug: string, source: Database = db) {
   const [store] = await source.select().from(stores).where(eq(stores.slug, slug));
@@ -89,14 +89,28 @@ export async function adjustStock(storeId: string, actorId: string, id: string, 
   });
 }
 
-export async function storeForSeller(id: string) {
+export async function storeForSeller(id: string): Promise<StoreSettingsData> {
   const [store] = await db.select().from(stores).where(eq(stores.id, id));
   if (!store) throw new AppError(404, "Không tìm thấy cửa hàng.");
-  return publicStore(store);
+  return { ...publicStore(store), deliveryPolicy: store.deliveryPolicy, returnsPolicy: store.returnsPolicy };
+}
+
+export async function storeFaq(storeId: string, topic: z.infer<typeof faqTopic>) {
+  const store = await storeForSeller(storeId);
+  const answers = {
+    PICKUP: `Nhận tại quầy ${store.address}. Giờ tham khảo ${store.hours}.`,
+    HOURS: store.hours,
+    DELIVERY: store.deliveryPolicy ?? "Trang đặt món hiện hỗ trợ nhận tại quầy.",
+    RETURNS: store.returnsPolicy,
+    PAYMENT: process.env.PAYMENT_MODE === "mock"
+      ? "Đơn từ giỏ hàng thanh toán tiền mặt khi nhận đồ. Đơn qua trợ lý dùng QR mô phỏng sau khi quán xác nhận."
+      : "Đơn từ giỏ hàng thanh toán tiền mặt khi nhận đồ.",
+  };
+  return { topic, answer: answers[topic] };
 }
 
 export async function updateStore(id: string, input: z.infer<typeof settings>) {
   const [store] = await db.update(stores).set(input).where(eq(stores.id, id)).returning();
   if (!store) throw new AppError(404, "Không tìm thấy cửa hàng.");
-  return publicStore(store);
+  return { ...publicStore(store), deliveryPolicy: store.deliveryPolicy, returnsPolicy: store.returnsPolicy };
 }

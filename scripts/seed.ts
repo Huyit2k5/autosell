@@ -54,16 +54,18 @@ async function main() {
       }
       await tx.insert(users).values(accounts.map(account => ({ ...account, storeId: store.id }))).onConflictDoNothing();
       if (!serveDemo) return;
+      const lanId = "ce98e5ec-4faf-4021-bbee-1b525b8d88f8";
       await tx.insert(customers).values([
-        { id: "ce98e5ec-4faf-4021-bbee-1b525b8d88f8", name: "Nguyễn Thu Lan" },
+        { id: lanId, name: "Nguyễn Thu Lan" },
         { id: "cf2e3a04-f9cd-4533-817e-193ad87f7b4a", name: "Trần Ngọc Lan" },
         { id: "7da9af38-36b5-4e47-a27c-3bcd0c78f8fd", name: "Minh" },
       ].map(customer => ({ ...customer, storeId: store.id, searchName: customerSearchName(customer.name) }))).onConflictDoNothing();
       const now = new Date();
-      await tx.insert(promotions).values({
-        storeId: store.id, code: "DEMO10", type: "FIXED", value: 10000, minSpend: 100000,
-        startAt: now, endAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
-      }).onConflictDoNothing();
+      const endAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      await tx.insert(promotions).values([
+        { storeId: store.id, code: "DEMO10", type: "FIXED", value: 10000, minSpend: 100000, startAt: now, endAt },
+        { storeId: store.id, code: "LAN5", type: "FIXED", value: 5000, customerId: lanId, startAt: now, endAt },
+      ]).onConflictDoNothing();
       for (const [sku, name, description, price, stock] of desserts) {
         const [product] = await tx.insert(products).values({ storeId: store.id, sku, name, description, price, category: "Bánh ngọt" })
           .onConflictDoNothing().returning({ id: products.id });

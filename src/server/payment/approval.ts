@@ -45,7 +45,7 @@ export async function confirmDraft(seller: SellerActor, orderId: string, version
     if (!items.length) throw new AppError(409, "Đơn không có món để xác nhận.");
     const cart = items.map(({ productId, quantity, options }) => ({ productId, quantity, options }));
     await lockCartProducts(tx, store.id, [...quantities(cart).keys()]);
-    const quote = await priceStoreCart(store, cart, order.promotionCode ?? undefined, tx, true).catch(error => {
+    const quote = await priceStoreCart(store, cart, { promotionCode: order.promotionCode, customerId: order.customerId, lockPromotion: true }, tx).catch(error => {
       if (error instanceof AppError && error.status === 422) throw new AppError(409, error.message);
       throw error;
     });

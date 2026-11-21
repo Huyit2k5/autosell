@@ -1,29 +1,69 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, ilike, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { CartItem, Order, OrderLine, OrderStatus } from "../lib/domain";
 import { tokenHash } from "./auth";
 import { catalog, publicStore, storeBySlug } from "./catalog";
-import { customerForOrder } from "./customers";
+import { customerForOrder, guestCustomer, storeCustomer } from "./customers";
 import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
-import { priceCart, quantities } from "./pricing";
+import { priceCart, promotionAmount, quantities } from "./pricing";
 import { guestSessions, inventory, inventoryMovements, orderEvents, orderItems, orders, payments, products, promotions, stores } from "./schema";
-import type { checkout, transition } from "./validation";
+import type { checkout, promotionSettings, transition } from "./validation";
 
-export async function priceStoreCart(store: typeof stores.$inferSelect, items: CartItem[], promotionCode?: string, source: Database = db, lockPromotion = false) {
+type StoreQuoteOptions = { promotionCode?: string | null; customerId?: string | null; lockPromotion?: boolean };
+export type PromotionCustomer = { guestHash: string; customerName?: string } | { customerId: string };
+
+function promotionScope(storeId: string, customerId?: string | null) {
+  const publicOffer = isNull(promotions.customerId);
+  return and(eq(promotions.storeId, storeId), customerId ? or(publicOffer, eq(promotions.customerId, customerId)) : publicOffer);
+}
+
+async function promotionCustomer(source: Database, storeId: string, customer?: PromotionCustomer) {
+  if (!customer) return;
+  if ("customerId" in customer) return (await storeCustomer(source, storeId, customer.customerId)).id;
+  return (await guestCustomer(source, storeId, customer.guestHash, customer.customerName))?.id;
+}
+
+export async function priceStoreCart(store: typeof stores.$inferSelect, items: CartItem[],
+  { promotionCode, customerId, lockPromotion }: StoreQuoteOptions = {}, source: Database = db) {
   const code = promotionCode?.trim().toUpperCase();
   let promotion;
   if (code) {
-    const query = source.select().from(promotions).where(and(eq(promotions.storeId, store.id), eq(promotions.code, code)));
+    const query = source.select().from(promotions).where(and(promotionScope(store.id, customerId), eq(promotions.code, code)));
     [promotion] = await (lockPromotion ? query.for("share") : query);
   }
   return priceCart(items, await catalog(store.id, { ids: [...quantities(items).keys()] }, source), store.accepting, code ? { code, promotion } : undefined);
 }
 
-export async function quoteCart(slug: string, items: CartItem[], promotionCode?: string) {
-  return db.transaction(async tx => priceStoreCart(await storeBySlug(slug, tx), items, promotionCode, tx),
-    { isolationLevel: "repeatable read", accessMode: "read only" });
+export async function quoteCart(slug: string, items: CartItem[], promotionCode?: string, customer?: PromotionCustomer) {
+  return db.transaction(async tx => {
+    const store = await storeBySlug(slug, tx);
+    return priceStoreCart(store, items, { promotionCode, customerId: await promotionCustomer(tx, store.id, customer) }, tx);
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+export async function applicablePromotions(slug: string, items: CartItem[], customer?: PromotionCustomer) {
+  return db.transaction(async tx => {
+    const store = await storeBySlug(slug, tx);
+    const { subtotal } = await priceStoreCart(store, items, {}, tx);
+    const customerId = await promotionCustomer(tx, store.id, customer);
+    const now = new Date();
+    const offers = await tx.select().from(promotions).where(and(promotionScope(store.id, customerId), eq(promotions.isActive, true),
+      lte(promotions.startAt, now), gt(promotions.endAt, now), lte(promotions.minSpend, subtotal)))
+      .orderBy(asc(promotions.code)).limit(100);
+    return { subtotal, promotions: offers.map(offer => ({ code: offer.code, discount: promotionAmount(offer, subtotal, now) }))
+      .filter(offer => offer.discount > 0) };
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+export async function savePromotion(storeId: string, values: z.infer<typeof promotionSettings>) {
+  return db.transaction(async tx => {
+    if (values.customerId) await storeCustomer(tx, storeId, values.customerId);
+    const [saved] = await tx.insert(promotions).values({ ...values, storeId })
+      .onConflictDoUpdate({ target: [promotions.storeId, promotions.code], set: values }).returning();
+    return saved;
+  });
 }
 
 export function packOrder(row: typeof orders.$inferSelect, items: OrderLine[]): Order {
@@ -67,13 +107,14 @@ export async function placeOrder(slug: string, guestHash: string, input: z.infer
     if (!current.accepting) throw new AppError(409, "Quán đang tạm dừng nhận đơn. Giỏ hàng của bạn vẫn được giữ.");
     const ids = [...quantities(input.items).keys()];
     await lockCartProducts(tx, store.id, ids);
-    const quote = await priceStoreCart(current, input.items, input.promotionCode, tx, true);
+    const customer = await customerForOrder(tx, store.id, guestHash, input);
+    const quote = await priceStoreCart(current, input.items, { promotionCode: input.promotionCode, customerId: customer.customerId, lockPromotion: true }, tx);
     if (quote.warnings.length) throw new AppError(422, quote.warnings[0], quote);
     if (quote.quote !== input.quote) throw new AppError(409, "Giá hoặc tùy chọn vừa thay đổi. Hãy kiểm tra lại tổng tiền.", quote);
     const [row] = await tx.insert(orders).values({
       storeId: store.id, guestHash, requestKey: input.requestKey, requestHash,
       code: `QH-${randomBytes(5).toString("hex").toUpperCase()}`,
-      ...await customerForOrder(tx, store.id, guestHash, input),
+      ...customer,
       note: input.note, total: quote.total, subtotal: quote.subtotal, discount: quote.discount, promotionCode: quote.promotionCode,
     }).returning();
     await tx.insert(orderItems).values(quote.items.map((item, position) => ({ ...item, orderId: row.id, position })));
