@@ -6,7 +6,7 @@ import { money, normalize, type CartItem, type Order } from "../../src/lib/domai
 type Use = { toolUseId: string; name: string; input: Record<string, unknown> };
 type ToolOutput = { ok?: false; message?: string; products?: { id: string; name: string; available: boolean; sku: string }[];
   ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number;
-  combos?: { total: number; items: Order["items"] }[];
+  from?: string; to?: string; combos?: { total: number; items: Order["items"] }[];
   candidates?: { name: string }[]; customer?: { name: string; purchases: { code: string }[] } };
 type Message = { role: "user" | "assistant"; content: { text?: string; toolUse?: Use; toolResult?: { toolUseId: string; content: { json?: ToolOutput; text?: string }[] } }[] };
 type FixtureRequest = { messages: Message[]; toolConfig?: { toolChoice?: { tool?: { name: string } }; tools?: { toolSpec: { name: string } }[] } };
@@ -33,10 +33,11 @@ function decide(request: FixtureRequest): Step {
     return { text: "Em không thể tự ghi nhận thanh toán hoặc áp mức giảm ngoài chương trình của quán." };
   }
   if (input.includes("doanh thu")) {
-    const enabled = request.toolConfig?.tools?.some(entry => entry.toolSpec.name === "get_sales_summary");
+    const range = input.match(/tu (\d{4}-\d{2}-\d{2}) den (\d{4}-\d{2}-\d{2})/);
     const report = output("get_sales_summary");
-    if (report) return { text: `Hôm nay có ${report.count} đơn đã thanh toán, doanh thu ${report.revenue} ₫.` };
-    return enabled ? { name: "get_sales_summary", input: {} } : { text: "Tài khoản này không có quyền xem doanh thu." };
+    if (report) return { text: `${range ? `Từ ${report.from} đến ${report.to}` : "Hôm nay"} có ${report.count} đơn đã thanh toán, doanh thu ${report.revenue} ₫.` };
+    return enabled("get_sales_summary") ? { name: "get_sales_summary", input: range ? { from: range[1], to: range[2] } : {} }
+      : { text: "Tài khoản này không có quyền xem doanh thu." };
   }
   const budget = input.match(/(?:ngan sach|co) (\d+) nghin/);
   if (budget && input.includes("goi y")) {

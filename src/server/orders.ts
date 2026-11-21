@@ -119,11 +119,19 @@ export async function history(storeId: string, filters: { date?: string; status?
   )).orderBy(desc(orders.createdAt)).limit(200));
 }
 
-export async function dailyReport(storeId: string, date: string) {
+export async function salesReport(storeId: string, from: string, to: string) {
+  const queriedAt = new Date().toISOString();
   const [totals] = await db.select({ count: sql<number>`count(*)::int`, revenue: sql<string>`coalesce(sum(${payments.amount}), 0)` })
     .from(payments).innerJoin(orders, eq(orders.id, payments.orderId))
-    .where(and(eq(orders.storeId, storeId), eq(payments.status, "PAID"), sql`${vietnamDay(payments.paidAt)} = ${date}::date`));
-  return { count: totals.count, revenue: Number(totals.revenue), date };
+    .where(and(eq(orders.storeId, storeId), eq(payments.status, "PAID"),
+      sql`${payments.paidAt} >= (${from}::date::timestamp at time zone 'Asia/Ho_Chi_Minh')`,
+      sql`${payments.paidAt} < ((${to}::date + 1)::timestamp at time zone 'Asia/Ho_Chi_Minh')`));
+  return { count: totals.count, revenue: Number(totals.revenue), from, to, queriedAt, timeZone: "Asia/Ho_Chi_Minh" };
+}
+
+export async function dailyReport(storeId: string, date: string) {
+  const { count, revenue } = await salesReport(storeId, date, date);
+  return { count, revenue, date };
 }
 
 const allowed: Record<OrderStatus, readonly OrderStatus[]> = {

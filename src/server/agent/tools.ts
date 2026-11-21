@@ -8,7 +8,7 @@ import { getCustomer } from "../customers";
 import { db } from "../db";
 import { latestChatOrder, saveDraft, type ChatActor } from "../drafts";
 import { AppError } from "../errors";
-import { dailyReport, getOrder, quoteCart } from "../orders";
+import { getOrder, quoteCart, salesReport } from "../orders";
 import { promotionAmount } from "../pricing";
 import { recommendCombos } from "../recommendations";
 import { promotions } from "../schema";
@@ -91,10 +91,15 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         if (actor.kind !== "SELLER") throw new AppError(403, "Chỉ người bán được tra cứu khách.");
         return getCustomer(actor.storeId, input);
       }),
-    get_sales_summary: define("get_sales_summary", "Đọc số đơn đã thanh toán và doanh thu theo ngày tại Việt Nam. Bỏ ngày để đọc hôm nay.",
-      z.strictObject({ date: day.optional() }), async ({ date = localDate() }) => {
+    get_sales_summary: define("get_sales_summary", "Đọc số đơn đã thanh toán và doanh thu theo giờ Việt Nam. Dùng date cho một ngày, hoặc cả from và to (YYYY-MM-DD, gồm cả hai ngày). Bỏ tất cả các ngày để xem hôm nay.",
+      z.strictObject({ date: day.optional(), from: day.optional(), to: day.optional() })
+        .refine(({ date, from, to }) => !from && !to || Boolean(!date && from && to && from <= to),
+          "Dùng một ngày hoặc nhập đủ khoảng ngày theo thứ tự từ sớm đến muộn."),
+      async ({ date, from, to }) => {
         if (actor.kind !== "SELLER" || actor.role !== "OWNER") throw new AppError(403, "Chỉ chủ quán được xem báo cáo.");
-        return dailyReport(actor.storeId, date);
+        const start = from ?? date ?? localDate();
+        const report = await salesReport(actor.storeId, start, to ?? start);
+        return from ? report : { ...report, date: start };
       }),
   } satisfies Record<AgentTool, unknown>;
   return Object.fromEntries(allowedTools(actor).map(name => [name, tools[name]])) as ToolSet;

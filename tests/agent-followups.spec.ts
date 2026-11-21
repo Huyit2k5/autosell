@@ -19,7 +19,7 @@ test("the storefront suggests affordable combos without preparing an order", asy
   expect((await (await page.request.get("/api/shop/quan-ha/chat")).json()).order).toBeNull();
 });
 
-test("the seller can resolve a duplicate name", async ({ page, baseURL }) => {
+test("the seller can resolve a duplicate name and ask for a sales date range", async ({ page, baseURL }) => {
   const response = await page.request.post("/api/auth/login", { headers: { Origin: baseURL! },
     data: { email: "owner@quanha.local", password: "QuanHa-demo-owner!" } });
   expect(response.ok()).toBe(true);
@@ -31,4 +31,7 @@ test("the seller can resolve a duplicate name", async ({ page, baseURL }) => {
   await expect(actions).toContainText("Tra khách và lịch sử mua");
   await send(page, "Cho xem lịch sử mua của Nguyễn Thu Lan.");
   await expect(log).toContainText(/Nguyễn Thu Lan có \d+ lần mua/);
+  await send(page, "Doanh thu từ 2020-01-01 đến 2020-01-31 là bao nhiêu?");
+  await expect(log).toContainText(/Từ 2020-01-01 đến 2020-01-31 có 0 đơn đã thanh toán/);
+  await expect(actions).toContainText("Đọc báo cáo");
 });

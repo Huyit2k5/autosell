@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { stepCountIs, streamText } from "ai";
 import { ZodError } from "zod";
 import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct } from "../../lib/chat";
-import type { Order } from "../../lib/domain";
+import { localDate, type Order } from "../../lib/domain";
 import { db } from "../db";
 import { latestChatOrder, type ChatActor } from "../drafts";
 import { AppError } from "../errors";
@@ -103,7 +103,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
 
         try {
           const history = await conversationMessages(conversation.id, 12);
-          let base = system;
+          let base = actor.kind === "SELLER" ? `${system}\nNgày hiện tại tại Việt Nam (YYYY-MM-DD): ${localDate()}.` : system;
           if (latest) base += `\nĐơn gần nhất của hội thoại (dữ liệu từ máy chủ): ${JSON.stringify({ id: latest.id, code: latest.code,
             version: latest.version, status: latest.status })}`;
           const result = streamText({

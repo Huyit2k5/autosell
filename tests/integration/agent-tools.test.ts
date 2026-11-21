@@ -121,3 +121,33 @@ it("disambiguates customers and returns paid purchases only within the seller's 
     purchases: expect.arrayContaining([expect.objectContaining({ code: order.code, items: [{ name: "Bánh tiramisu", quantity: 1 }] })]),
   } });
 });
+
+it("counts payments across inclusive Vietnam dates and restricts the report to the owner", async () => {
+  const { db } = await import("../../src/server/db");
+  const { guestSessions, orders, payments, stores, users } = await import("../../src/server/schema");
+  const [store] = await db.select().from(stores).where(eq(stores.slug, "quan-ha"));
+  const [owner] = await db.select().from(users).where(eq(users.email, "owner@quanha.local"));
+  const [otherStore] = await db.insert(stores).values({ slug: randomUUID(), name: "Cửa hàng khác", hours: "08:00–21:00", address: "Demo" }).returning();
+  const guestHash = randomUUID();
+  await db.insert(guestSessions).values({ hash: guestHash, expires: new Date(Date.now() + 3600000) });
+  const range = { from: "2021-02-28", to: "2021-03-01" };
+  const baseline = await invoke("owner", "get_sales_summary", range) as { count: number; revenue: number };
+  const examples = [
+    { at: "2021-02-27T16:59:59.999Z", amount: 80000, storeId: store.id },
+    { at: "2021-02-27T17:00:00Z", amount: 20000, storeId: store.id },
+    { at: "2021-03-01T16:59:59.999Z", amount: 35000, storeId: store.id },
+    { at: "2021-03-01T17:00:00Z", amount: 90000, storeId: store.id },
+    { at: null, amount: 10000, storeId: store.id },
+    { at: "2021-03-01T00:00:00Z", amount: 60000, storeId: otherStore.id },
+  ];
+  for (const { at, amount, storeId } of examples) {
+    const [order] = await db.insert(orders).values({ storeId, guestHash, code: `QH-${randomUUID().slice(-10).toUpperCase()}`,
+      customerName: "Khách chat", requestHash: "integration", requestKey: randomUUID(), total: amount, subtotal: amount }).returning();
+    await db.insert(payments).values({ orderId: order.id, actorId: owner.id, amount, status: at ? "PAID" : "FAILED", paidAt: at ? new Date(at) : null });
+  }
+  expect(await invoke("owner", "get_sales_summary", range)).toMatchObject({ ...range, count: baseline.count + 2,
+    revenue: baseline.revenue + 55000, queriedAt: expect.any(String), timeZone: "Asia/Ho_Chi_Minh" });
+  await expect(invoke("owner", "get_sales_summary", { from: range.to, to: range.from })).rejects.toThrow();
+  await expect(invoke("owner", "get_sales_summary", { from: range.from })).rejects.toThrow();
+  await expect(invoke("staff", "get_sales_summary", range)).rejects.toThrow("Tool is not allowed");
+});
