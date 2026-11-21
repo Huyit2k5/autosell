@@ -85,3 +85,5 @@ Bộ ảnh trong `public/drinks/` được tạo bằng ImageGen và chuyển sa
 ## Kiểm thử chat và thanh toán
 
 Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.
+
+`npm run ai:eval` chạy 30 ca và xuất `test-results/autosell-eval.md`. Mặc định Playwright và eval dùng fixture Bedrock cục bộ để kiểm tra luồng ứng dụng. Đặt `TEST_BEDROCK_LIVE=1` để chạy với mô hình Bedrock đã cấu hình và đo chất lượng xử lý ngôn ngữ thực tế. Dùng DB demo mới cho mỗi lần đo vì bộ test tạo đơn và thay đổi tồn kho.

@@ -11,6 +11,7 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "playwright test",
     "ai:smoke": "tsx scripts/bedrock-smoke.ts",
+    "ai:eval": "tsx evals/run_evals.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx scripts/seed.ts",
