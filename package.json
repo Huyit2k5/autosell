@@ -8,14 +8,18 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
+    "ai:smoke": "tsx scripts/bedrock-smoke.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx scripts/seed.ts",
     "db:demo": "tsx scripts/seed.ts --demo"
   },
   "dependencies": {
+    "@ai-sdk/amazon-bedrock": "^4.0.217",
+    "@aws-sdk/credential-providers": "^3.1175.0",
     "@fontsource/be-vietnam-pro": "^5.2.8",
     "@fontsource/fraunces": "^5.2.8",
+    "ai": "^6.0.333",
     "drizzle-orm": "^0.45.1",
     "lucide-react": "^0.562.0",
     "next": "^16.2.0",

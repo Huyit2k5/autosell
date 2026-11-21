@@ -27,6 +27,11 @@ services:
       STAFF_PASSWORD: ${STAFF_PASSWORD:-}
       STORE_ADDRESS: ${STORE_ADDRESS:-Quầy nhận đồ TwoChickens}
       STORE_HOURS: ${STORE_HOURS:-08:00–21:00}
+      LLM_PROVIDER: ${LLM_PROVIDER:-bedrock}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-}
+      MAX_TOOL_CALLS_PER_TURN: ${MAX_TOOL_CALLS_PER_TURN:-6}
+      DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-200000}
     depends_on:
       db:
         condition: service_healthy
