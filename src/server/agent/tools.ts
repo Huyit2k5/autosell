@@ -11,15 +11,7 @@ import { dailyReport, getOrder, quoteCart } from "../orders";
 import { promotionAmount } from "../pricing";
 import { promotions } from "../schema";
 import { cart, cartQuote, day, promotionCode, uuid } from "../validation";
-
-const customerTools = ["search_products", "get_product_options", "get_product_stock", "get_applicable_promotions",
-  "calculate_cart", "create_draft_order", "update_draft_order", "get_order"] as const;
-const ownerTools = [...customerTools, "get_sales_summary"] as const;
-export type AgentTool = typeof ownerTools[number];
-
-export function allowedTools(actor: Pick<ChatActor, "kind"> & { role?: "OWNER" | "STAFF" }): readonly AgentTool[] {
-  return actor.kind === "SELLER" && actor.role === "OWNER" ? ownerTools : customerTools;
-}
+import { allowedTools, type AgentTool } from "./policies";
 
 const reference = z.union([uuid, z.string().regex(/^QH-[0-9A-F]{10}$/)]);
 const draftInput = {
