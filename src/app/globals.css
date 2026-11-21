@@ -330,3 +330,9 @@ td small { display: block; color: var(--muted); }
   .header-bag { grid-column: 2; grid-row: 1; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+.chat-price { display: flex; justify-content: space-between; gap: 8px; }
+.chat-price { font-size: .86rem; color: var(--muted); margin-block: 5px; }
+.payment-qr { display: block; width: auto; height: auto; max-width: 100%; margin-inline: auto; object-fit: contain; }
+.payment-card { display: grid; gap: 12px; width: min(100%, 460px); margin-inline: auto; }
+.payment-card p { color: var(--muted); }

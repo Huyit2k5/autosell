@@ -23,6 +23,7 @@ export const transition = z.object({
   version: z.number().int().min(1),
   reason: z.string().trim().max(200).optional(),
 }).refine(value => value.to !== "CANCELLED" || !!value.reason, "Vui lòng nhập lý do hủy.");
+export const approvalVersion = z.strictObject({ expected_order_version: z.number().int().min(1) });
 export const productInput = z.object({
   sku: z.string().trim().min(2).max(18).regex(/^[A-Z0-9-]+$/),
   name: z.string().trim().min(2).max(80),

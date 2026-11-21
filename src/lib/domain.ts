@@ -11,6 +11,9 @@ export type OrderSource = "MENU" | "CUSTOMER_CHAT" | "SELLER_CHAT";
 export const STATUSES = {
   PENDING_CONFIRMATION: { label: "Chờ quán xác nhận", color: "amber" },
   CONFIRMED: { label: "Quán đã xác nhận", color: "blue" },
+  PAYMENT_PENDING: { label: "Mời bạn thanh toán", color: "blue" },
+  PAYMENT_FAILED: { label: "Thanh toán chưa thành công", color: "red" },
+  PAID: { label: "Đã nhận thanh toán", color: "teal" },
   PREPARING: { label: "Đang pha chế", color: "teal" },
   READY: { label: "Có thể đến lấy", color: "purple" },
   COMPLETED: { label: "Đã giao · Đã thanh toán", color: "teal" },
@@ -18,6 +21,7 @@ export const STATUSES = {
 } as const;
 export type OrderStatus = keyof typeof STATUSES;
 export const ORDER_STEPS = ["PENDING_CONFIRMATION", "CONFIRMED", "PREPARING", "READY", "COMPLETED"] as const;
+export const CHAT_ORDER_STEPS = ["PENDING_CONFIRMATION", "CONFIRMED", "PAYMENT_PENDING", "PAID", "PREPARING", "READY", "COMPLETED"] as const;
 
 export interface Product {
   id: string;
@@ -59,6 +63,7 @@ export interface Order {
   subtotal: number;
   discount: number;
   promotionCode: string | null;
+  paymentId?: string;
   total: number;
   version: number;
   reason: string | null;

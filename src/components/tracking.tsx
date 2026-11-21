@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, MapPin, ReceiptText } from "lucide-react";
 import { api, errorMessage } from "@/lib/client";
-import { money, ORDER_STEPS, SHOP_PATH, STATUSES, STORE_SLUG, time, type Order, type Store } from "@/lib/domain";
+import { CHAT_ORDER_STEPS, money, ORDER_STEPS, SHOP_PATH, STATUSES, STORE_SLUG, time, type Order, type Store } from "@/lib/domain";
 import { Empty, Lines, Status } from "./common";
 import { lastOrder } from "./cart-store";
 import { ShopHeader } from "./shop-shell";
@@ -46,7 +46,8 @@ export function Tracking({ id }: { id: string }) {
   }, [id]);
   const order = record?.order;
   const store = record?.store;
-  const reached = order ? ORDER_STEPS.findIndex(step => step === order.status) : -1;
+  const steps = order?.source === "MENU" ? ORDER_STEPS : CHAT_ORDER_STEPS;
+  const reached = order ? steps.findIndex(step => step === (order.status === "PAYMENT_FAILED" ? "PAYMENT_PENDING" : order.status)) : -1;
 
   return <><ShopHeader name={store?.name} /><main className="shell interior">
     <div className="page-intro"><Link href={SHOP_PATH}>Thực đơn</Link><h1>Theo dõi đơn hàng</h1></div>
@@ -55,7 +56,7 @@ export function Tracking({ id }: { id: string }) {
       <div className="checkout-grid">
         <section className="panel"><div className="section-head"><h2>Tiến trình đơn</h2><Status value={order.status} /></div>
           {order.status === "CANCELLED" ? <div className="alert">{order.reason || "Quán đã hủy đơn."}</div> :
-            <ol className="timeline">{ORDER_STEPS.map((step, index) => {
+            <ol className="timeline">{steps.map((step, index) => {
               const event = order.history?.find(item => item.status === step);
               return <li key={step} className={index <= reached ? "reached" : ""} aria-current={index === reached ? "step" : undefined}>
                 <span className="timeline-dot">{index <= reached && <Check size={15} />}</span>
@@ -68,7 +69,8 @@ export function Tracking({ id }: { id: string }) {
           <p className="metadata"><MapPin size={17} />{store.address}</p>
           <Lines items={order.items} />
           <div className="total-row"><strong>Tổng tiền</strong><strong>{money(order.total)}</strong></div>
-          <p className="metadata">{order.status === "COMPLETED" ? "Đã thanh toán tiền mặt tại quầy." : "Thanh toán tiền mặt khi nhận đồ."}</p>
+          {order.source === "MENU" ? <p className="metadata">{order.status === "COMPLETED" ? "Đã thanh toán tiền mặt tại quầy." : "Thanh toán tiền mặt khi nhận đồ."}</p>
+            : order.paymentId && order.status === "PAYMENT_PENDING" && <Link className="button block" href={`/pay/${order.paymentId}`}>Mở QR thanh toán</Link>}
         </section>
       </div>}
   </main></>;

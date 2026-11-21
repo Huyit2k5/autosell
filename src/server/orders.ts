@@ -40,7 +40,15 @@ export async function hydrateOrders(rows: (typeof orders.$inferSelect)[], source
     group.push(item);
     grouped.set(orderId, group);
   }
-  return rows.map(row => packOrder(row, grouped.get(row.id) ?? []));
+  const chatIds = rows.filter(row => row.source !== "MENU").map(row => row.id);
+  const paymentIds = new Map<string, string>();
+  if (chatIds.length) {
+    const requests = await source.select({ id: payments.id, orderId: payments.orderId }).from(payments)
+      .where(and(inArray(payments.orderId, chatIds), eq(payments.provider, "MOCK")))
+      .orderBy(asc(payments.createdAt), asc(payments.id));
+    for (const request of requests) paymentIds.set(request.orderId, request.id);
+  }
+  return rows.map(row => ({ ...packOrder(row, grouped.get(row.id) ?? []), paymentId: paymentIds.get(row.id) }));
 }
 
 export async function placeOrder(slug: string, guestHash: string, input: z.infer<typeof checkout>) {
@@ -94,7 +102,7 @@ export async function trackedOrder(slug: string, id: string, guestHash: string) 
 
 export async function queue(storeId: string) {
   return hydrateOrders(await db.select().from(orders).where(and(eq(orders.storeId, storeId),
-    inArray(orders.status, ["PENDING_CONFIRMATION", "CONFIRMED", "PREPARING", "READY"]),
+    inArray(orders.status, ["PENDING_CONFIRMATION", "CONFIRMED", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "PREPARING", "READY"]),
   )).orderBy(asc(orders.createdAt)).limit(200));
 }
 
@@ -112,13 +120,16 @@ export async function history(storeId: string, filters: { date?: string; status?
 export async function dailyReport(storeId: string, date: string) {
   const [totals] = await db.select({ count: sql<number>`count(*)::int`, revenue: sql<string>`coalesce(sum(${payments.amount}), 0)` })
     .from(payments).innerJoin(orders, eq(orders.id, payments.orderId))
-    .where(and(eq(orders.storeId, storeId), sql`${vietnamDay(payments.paidAt)} = ${date}::date`));
+    .where(and(eq(orders.storeId, storeId), eq(payments.status, "PAID"), sql`${vietnamDay(payments.paidAt)} = ${date}::date`));
   return { count: totals.count, revenue: Number(totals.revenue), date };
 }
 
 const allowed: Record<OrderStatus, readonly OrderStatus[]> = {
   PENDING_CONFIRMATION: ["CONFIRMED", "CANCELLED"],
   CONFIRMED: ["PREPARING", "CANCELLED"],
+  PAYMENT_PENDING: ["CANCELLED"],
+  PAYMENT_FAILED: ["CANCELLED"],
+  PAID: ["PREPARING"],
   PREPARING: ["READY", "CANCELLED"],
   READY: ["COMPLETED", "CANCELLED"],
   COMPLETED: [],
@@ -156,6 +167,9 @@ export async function advanceOrder(storeId: string, actorId: string, id: string,
   return db.transaction(async tx => {
     const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), eq(orders.storeId, storeId))).for("update");
     if (!order) throw new AppError(404, "Không tìm thấy đơn.");
+    if (order.source !== "MENU" && input.to === "CANCELLED" && ["PAID", "PREPARING", "READY"].includes(order.status)) {
+      throw new AppError(409, "Không thể hủy đơn chat đã thanh toán.");
+    }
     if (input.to === order.status && input.version + 1 === order.version) {
       const [record] = await tx.select().from(orderEvents).where(and(eq(orderEvents.orderId, id), eq(orderEvents.version, order.version)));
       if (record?.actorId === actorId && record.reason === (input.reason ?? null)) return (await hydrateOrders([order], tx))[0];
@@ -163,12 +177,20 @@ export async function advanceOrder(storeId: string, actorId: string, id: string,
     if (order.version !== input.version) throw new AppError(409, "Đơn vừa được cập nhật. Vui lòng xem lại trạng thái mới.");
     if (!allowed[order.status].includes(input.to)) throw new AppError(409, "Đơn hiện không thể chuyển sang trạng thái này.");
     if (input.to === "CONFIRMED") await moveStock(tx, storeId, actorId, id, true);
-    if (input.to === "CANCELLED" && order.status === "CONFIRMED") await moveStock(tx, storeId, actorId, id, false);
-    if (input.to === "COMPLETED") await tx.insert(payments).values({ orderId: id, actorId, amount: order.total });
-    const version = order.version + 1;
+    if (input.to === "CANCELLED" && ["CONFIRMED", "PAYMENT_PENDING", "PAYMENT_FAILED"].includes(order.status)) {
+      await moveStock(tx, storeId, actorId, id, false);
+      await tx.update(payments).set({ status: "FAILED" }).where(and(eq(payments.orderId, id), eq(payments.status, "PENDING")));
+    }
+    if (input.to === "COMPLETED" && order.source === "MENU") await tx.insert(payments).values({ orderId: id, actorId, amount: order.total });
     const reason = input.to === "CANCELLED" ? input.reason! : null;
-    const [updated] = await tx.update(orders).set({ version, status: input.to, reason }).where(eq(orders.id, id)).returning();
-    await tx.insert(orderEvents).values({ orderId: id, actorId, status: input.to, version, reason });
+    const updated = await recordOrderStatus(tx, order, input.to, actorId, reason);
     return (await hydrateOrders([updated], tx))[0];
   });
+}
+
+export async function recordOrderStatus(tx: Transaction, order: typeof orders.$inferSelect, status: OrderStatus, actorId: string | null, reason: string | null = null) {
+  const version = order.version + 1;
+  const [updated] = await tx.update(orders).set({ version, status, reason }).where(eq(orders.id, order.id)).returning();
+  await tx.insert(orderEvents).values({ orderId: order.id, actorId, status, version, reason });
+  return updated;
 }

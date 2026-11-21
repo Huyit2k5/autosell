@@ -32,6 +32,7 @@ services:
       BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-}
       MAX_TOOL_CALLS_PER_TURN: ${MAX_TOOL_CALLS_PER_TURN:-6}
       DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-200000}
+      PAYMENT_MODE: ${PAYMENT_MODE:-off}
     depends_on:
       db:
         condition: service_healthy

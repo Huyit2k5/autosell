@@ -1,22 +1,28 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { ClipboardList, RefreshCw, X } from "lucide-react";
 import { api, errorMessage } from "@/lib/client";
-import { money, ORDER_STEPS, time, type Order, type OrderStatus } from "@/lib/domain";
+import { money, time, type Order, type OrderStatus } from "@/lib/domain";
 import { Empty, Lines, Status } from "./common";
 
 const stages = [
   { value: "", label: "Tất cả" },
   { value: "PENDING_CONFIRMATION", label: "Chờ xác nhận" },
   { value: "CONFIRMED", label: "Đã xác nhận" },
+  { value: "PAYMENT_PENDING", label: "Chờ thanh toán" },
+  { value: "PAYMENT_FAILED", label: "Thanh toán lỗi" },
+  { value: "PAID", label: "Đã thanh toán" },
   { value: "PREPARING", label: "Đang pha" },
   { value: "READY", label: "Chờ giao" },
 ];
-const action = {
-  PENDING_CONFIRMATION: "Xác nhận đơn",
-  CONFIRMED: "Bắt đầu pha",
-  PREPARING: "Sẵn sàng nhận",
-  READY: "Đã thu tiền và giao đồ",
+const action: Partial<Record<OrderStatus, { label: string; to: OrderStatus }>> = {
+  PENDING_CONFIRMATION: { label: "Xác nhận đơn", to: "CONFIRMED" },
+  CONFIRMED: { label: "Bắt đầu pha", to: "PREPARING" },
+  PAYMENT_FAILED: { label: "Tạo yêu cầu thanh toán mới", to: "PAYMENT_PENDING" },
+  PAID: { label: "Bắt đầu pha", to: "PREPARING" },
+  PREPARING: { label: "Sẵn sàng nhận", to: "READY" },
+  READY: { label: "Đã thu tiền và giao đồ", to: "COMPLETED" },
 };
 const final = (order: Order) => order.status === "COMPLETED" || order.status === "CANCELLED";
 
@@ -25,7 +31,11 @@ export function OrderDetail({ order }: { order: Order }) {
     <div className="section-head"><div><h2>{order.code}</h2><p>{order.customerName} · {time(order.createdAt)}</p></div><Status value={order.status} /></div>
     {order.note && <p className="note"><strong>Ghi chú:</strong> {order.note}</p>}
     {order.reason && <p className="alert">{order.reason}</p>}
-    <Lines items={order.items} /><div className="total-row"><strong>Tổng tiền</strong><strong>{money(order.total)}</strong></div>
+    <Lines items={order.items} />
+    {order.discount > 0 && <><div className="chat-price"><span>Tiền hàng</span><span>{money(order.subtotal)}</span></div>
+      <div className="chat-price"><span>Giảm {order.promotionCode}</span><span>−{money(order.discount)}</span></div></>}
+    <div className="total-row"><strong>Tổng tiền</strong><strong>{money(order.total)}</strong></div>
+    {order.paymentId && order.status === "PAYMENT_PENDING" && <Link className="text-link" href={`/pay/${order.paymentId}`}>Xem QR thanh toán mô phỏng</Link>}
   </>;
 }
 
@@ -43,6 +53,8 @@ export function Inbox({ initial }: { initial: Order[] }) {
   const takingAction = useRef(false);
   const shown = orders.filter(order => !stage || order.status === stage);
   const order = selected ? orders.find(order => order.id === selected) ?? (finished?.id === selected ? finished : undefined) : shown[0];
+  const next = order && action[order.status];
+  const canCancel = order && (order.source === "MENU" || !["PAID", "PREPARING", "READY"].includes(order.status));
 
   async function reload(signal?: AbortSignal) {
     if (takingAction.current) return;
@@ -69,7 +81,15 @@ export function Inbox({ initial }: { initial: Order[] }) {
     setProblem("");
     setSelected(order.id);
     try {
-      const result = await api<Order>(`/api/orders/${order.id}/transition`, "POST", { to, version: order.version, ...(to === "CANCELLED" ? { reason: reason.trim() } : {}) });
+      const endpoint = `/api/orders/${order.id}`;
+      const version = { expected_order_version: order.version };
+      let result: Order;
+      if (to === "PAYMENT_PENDING") {
+        await api(`${endpoint}/payment-request`, "POST", version);
+        result = await api<Order>(endpoint, "GET");
+      } else {
+        result = await api<Order>(`${endpoint}/transition`, "POST", { to, version: order.version, ...(to === "CANCELLED" ? { reason: reason.trim() } : {}) });
+      }
       setOrders(current => final(result) ? current.filter(item => item.id !== result.id) : current.map(item => item.id === result.id ? result : item));
       if (final(result)) setFinished(result);
       setConfirm(undefined);
@@ -112,11 +132,11 @@ export function Inbox({ initial }: { initial: Order[] }) {
               <button type="button" className={confirm === "cancel" ? "button danger" : "button"} disabled={busy || (confirm === "cancel" && !reason.trim())}
                 onClick={() => void move(confirm === "collect" ? "COMPLETED" : "CANCELLED")}>{confirm === "collect" ? "Xác nhận đã thu và giao" : "Xác nhận hủy đơn"}</button>
             </div> : <div className="actions">
-              <button type="button" className="button" disabled={busy} onClick={() => {
-                if (order.status === "READY") setConfirm("collect");
-                else void move(ORDER_STEPS[ORDER_STEPS.findIndex(step => step === order.status) + 1]);
-              }}>{action[order.status as keyof typeof action]}</button>
-              <button type="button" className="button danger" disabled={busy} onClick={() => setConfirm("cancel")}>{order.status === "PENDING_CONFIRMATION" ? "Từ chối" : "Hủy đơn"}</button>
+              {next && <button type="button" className="button" disabled={busy} onClick={() => {
+                if (order.status === "READY" && order.source === "MENU") setConfirm("collect");
+                else void move(next.to);
+              }}>{order.status === "READY" && order.source !== "MENU" ? "Đã giao đồ" : next.label}</button>}
+              {canCancel && <button type="button" className="button danger" disabled={busy} onClick={() => setConfirm("cancel")}>{order.status === "PENDING_CONFIRMATION" ? "Từ chối" : "Hủy đơn"}</button>}
             </div>}
           </>}
         </> : <Empty title="Chọn một đơn" text="Chi tiết món, tùy chọn và tổng tiền sẽ xuất hiện ở đây." />}

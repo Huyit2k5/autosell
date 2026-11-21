@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { localDate, STORE_NAME } from "@/lib/domain";
-import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
+import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, seller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
 import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
 import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, trackedOrder } from "@/server/orders";
+import { paymentDetails, retryPayment } from "@/server/payment/service";
 import * as verify from "@/server/validation";
 
 export const dynamic = "force-dynamic";
@@ -19,12 +20,21 @@ async function body(request: NextRequest) {
   catch { throw new AppError(400, "Dữ liệu gửi chưa hợp lệ."); }
 }
 
+async function paymentActor(request: NextRequest) {
+  const [session, user] = await Promise.all([guest(request), seller(request.cookies.get(SELLER_COOKIE)?.value)]);
+  return { guestHash: session?.hash, storeId: user?.storeId };
+}
+
 async function route(request: NextRequest, { params }: Context) {
   try {
     const [area, id, operation, subId, ...extra] = (await params).path;
     const method = request.method;
     if (method !== "GET") assertOrigin(request);
     if (extra.length) throw new AppError(404, "Không tìm thấy đường dẫn.");
+
+    if (method === "GET" && area === "payments" && id && !operation) {
+      return respond(await paymentDetails(verify.uuid.parse(id), await paymentActor(request), process.env.APP_ORIGIN || request.nextUrl.origin));
+    }
 
     if (area === "shop" && id) {
       if (method === "GET" && operation === "menu" && !subId) {
@@ -87,6 +97,10 @@ async function route(request: NextRequest, { params }: Context) {
       }
       if (method === "POST" && id && operation === "transition") {
         return respond(await advanceOrder(user.storeId, user.id, verify.uuid.parse(id), verify.transition.parse(await body(request))));
+      }
+      if (method === "POST" && id && operation === "payment-request") {
+        const input = verify.approvalVersion.parse(await body(request));
+        return respond(await retryPayment(user.storeId, user.id, verify.uuid.parse(id), input.expected_order_version));
       }
     }
     if (area === "products" && !subId) {

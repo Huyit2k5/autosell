@@ -4,11 +4,12 @@ import type { Options } from "../lib/domain";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 export const role = pgEnum("seller_role", ["OWNER", "STAFF"]);
-export const status = pgEnum("order_status", ["PENDING_CONFIRMATION", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]);
+export const status = pgEnum("order_status", ["PENDING_CONFIRMATION", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID"]);
 export const channel = pgEnum("conversation_channel", ["CUSTOMER", "SELLER"]);
 export const messageRole = pgEnum("chat_message_role", ["USER", "ASSISTANT"]);
 export const orderSource = pgEnum("order_source", ["MENU", "CUSTOMER_CHAT", "SELLER_CHAT"]);
 export const promotionType = pgEnum("promotion_type", ["FIXED", "PERCENT"]);
+export const paymentStatus = pgEnum("payment_status", ["PENDING", "PAID", "FAILED"]);
 
 export const stores = pgTable("stores", {
   id: uuid().defaultRandom().primaryKey(),
@@ -172,6 +173,14 @@ export const orderEvents = pgTable("order_events", {
   reason: text(),
   createdAt: created(),
 }, t => [unique().on(t.orderId, t.version)]);
+export const approvalNonces = pgTable("approval_nonces", {
+  hash: text().primaryKey(),
+  orderId: uuid("order_id").notNull().references(() => orders.id),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  version: integer().notNull(),
+  expires: timestamp({ withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+}, t => [unique().on(t.orderId, t.userId)]);
 export const inventoryMovements = pgTable("inventory_movements", {
   id: uuid().defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id),
@@ -184,9 +193,25 @@ export const inventoryMovements = pgTable("inventory_movements", {
   createdAt: created(),
 }, t => [unique().on(t.orderId, t.productId, t.kind)]);
 export const payments = pgTable("payments", {
-  orderId: uuid("order_id").primaryKey().references(() => orders.id),
+  id: uuid().defaultRandom().primaryKey(),
+  orderId: uuid("order_id").notNull().references(() => orders.id),
   actorId: uuid("actor_id").notNull().references(() => users.id),
   amount: integer().notNull(),
   method: text().default("CASH").notNull(),
-  paidAt: timestamp("paid_at", { withTimezone: true }).defaultNow().notNull(),
-}, t => [index().on(t.paidAt), check("payment_amount_nonnegative", sql`${t.amount} >= 0`)]);
+  provider: text().default("CASH").notNull(),
+  status: paymentStatus().default("PAID").notNull(),
+  idempotencyKey: uuid("idempotency_key").defaultRandom().notNull().unique(),
+  paidAt: timestamp("paid_at", { withTimezone: true }).defaultNow(),
+  createdAt: created(),
+}, t => [index().on(t.paidAt), index().on(t.orderId, t.createdAt),
+  uniqueIndex("payments_only_one_active").on(t.orderId).where(sql`${t.status} in ('PENDING', 'PAID')`),
+  check("payment_amount_nonnegative", sql`${t.amount} >= 0`),
+  check("payment_paid_timestamp", sql`(${t.status} = 'PAID') = (${t.paidAt} is not null)`),
+]);
+export const paymentEvents = pgTable("payment_events", {
+  eventId: text("event_id").primaryKey(),
+  paymentId: uuid("payment_id").notNull().references(() => payments.id),
+  payloadHash: text("payload_hash").notNull(),
+  result: paymentStatus().notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [index().on(t.paymentId)]);

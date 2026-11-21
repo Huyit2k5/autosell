@@ -29,6 +29,13 @@
       "when": 1795231007162,
       "tag": "0003_agent_conversations_and_promotions",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795231362604,
+      "tag": "0004_approval_and_mock_payments",
+      "breakpoints": true
     }
   ]
 }
