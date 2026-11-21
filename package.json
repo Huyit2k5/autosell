@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
     "test:e2e": "playwright test",
     "ai:smoke": "tsx scripts/bedrock-smoke.ts",
     "db:generate": "drizzle-kit generate",

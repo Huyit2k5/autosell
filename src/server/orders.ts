@@ -72,15 +72,16 @@ export async function placeOrder(slug: string, guestHash: string, input: z.infer
   });
 }
 
-export async function getOrder(storeId: string, id: string, guestHash?: string) {
+export async function getOrder(storeId: string, reference: string, guestHash?: string, conversationId?: string) {
   return db.transaction(async tx => {
     const [row] = await tx.select().from(orders).where(and(
-      eq(orders.storeId, storeId), eq(orders.id, id), guestHash ? eq(orders.guestHash, guestHash) : undefined,
+      eq(orders.storeId, storeId), reference.startsWith("QH-") ? eq(orders.code, reference) : eq(orders.id, reference),
+      guestHash ? eq(orders.guestHash, guestHash) : undefined, conversationId ? eq(orders.conversationId, conversationId) : undefined,
     ));
     if (!row) throw new AppError(404, "Không tìm thấy đơn trong phiên này.");
     const [result] = await hydrateOrders([row], tx);
     const history = await tx.select({ status: orderEvents.status, time: orderEvents.createdAt })
-      .from(orderEvents).where(eq(orderEvents.orderId, id)).orderBy(asc(orderEvents.version));
+      .from(orderEvents).where(eq(orderEvents.orderId, row.id)).orderBy(asc(orderEvents.version));
     result.history = history.map(event => ({ ...event, time: event.time.toISOString() }));
     return result;
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
