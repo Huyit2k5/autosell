@@ -7,6 +7,7 @@ import { searchProducts } from "@/lib/product-search";
 import { addToCart, useCart } from "./cart-store";
 import { Empty } from "./common";
 import { ShopFooter, ShopHeader } from "./shop-shell";
+import { AgentChat } from "./agent-chat";
 
 const categories = [CupSoda, GlassWater, Coffee, Leaf, GlassWater, CakeSlice];
 
@@ -75,14 +76,15 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
           <span className={`shop-state${store.accepting ? "" : " paused"}`}><span />{store.accepting ? "Đang nhận đơn" : "Tạm dừng nhận đơn"}</span>
           <h1 id="hero-title">Đặt đồ uống<br />tại {store.name}</h1>
           <p>Chọn món yêu thích, đặt trước và nhận tại quầy.</p>
-          <a className="button" href="#menu">Xem thực đơn</a>
+          <div className="hero-actions"><a className="button" href="#menu">Xem thực đơn</a>
+            <a className="button secondary" href="#shop-chat">Hỏi trợ lý</a></div>
         </div>
       </section>
       <aside className="pickup-strip" aria-label="Thông tin nhận đồ">
         <div><span className="pickup-icon"><MapPin size={20} /></span><span><strong>Nhận tại quầy</strong><small>{store.address}</small></span></div>
         <div><span className="pickup-icon"><Clock3 size={20} /></span><span><strong>Giờ tham khảo</strong><small>{store.hours}</small></span></div>
       </aside>
-      <section id="menu" aria-labelledby="menu-title">
+      <div className="menu-workspace"><section id="menu" aria-labelledby="menu-title">
         <div className="menu-heading"><div><h2 id="menu-title">Thực đơn</h2><p>{shown.length} món</p></div>
           <label className="search"><Search size={19} /><input type="search" placeholder="Tìm món…" value={query} onChange={event => setQuery(event.target.value)} aria-label="Tìm món" /></label>
         </div>
@@ -103,6 +105,7 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
           </article>;
         })}</div> : <Empty title="Không tìm thấy món" text="Thử từ khóa khác hoặc chọn một nhóm món khác." />}
       </section>
+      <AgentChat endpoint={`/api/shop/${encodeURIComponent(store.slug)}/chat`} /></div>
     </main>
     <ShopFooter name={store.name} />
     {total > 0 && <div className="floating-cart"><Link href="/cart" className="button"><ShoppingBag size={18} /><span>Xem giỏ · {total} ly</span><strong>{money(estimate)}</strong></Link></div>}
