@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Clock3, Coffee, CupSoda, GlassWater, Leaf, MapPin, Minus, Plus, Search, ShoppingBag, X } from "lucide-react";
-import { CATEGORIES, GROUP_LABELS, money, normalize, type CartItem, type Options, type Product, type Store } from "@/lib/domain";
+import { CakeSlice, Clock3, Coffee, CupSoda, GlassWater, Leaf, MapPin, Minus, Plus, Search, ShoppingBag, X } from "lucide-react";
+import { CATEGORIES, GROUP_LABELS, money, type CartItem, type Options, type Product, type Store } from "@/lib/domain";
+import { searchProducts } from "@/lib/product-search";
 import { addToCart, useCart } from "./cart-store";
 import { Empty } from "./common";
 import { ShopFooter, ShopHeader } from "./shop-shell";
 
-const categories = [CupSoda, GlassWater, Coffee, Leaf, GlassWater];
+const categories = [CupSoda, GlassWater, Coffee, Leaf, GlassWater, CakeSlice];
 
 export function DrinkImage({ product, small = false }: { product: Product; small?: boolean }) {
   return <div className={`drink-image${small ? " small-image" : ""}`}>
@@ -51,9 +52,9 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
   const [notice, setNotice] = useState("");
   const cart = useCart();
   const groups = ["", ...CATEGORIES.filter(group => products.some(row => row.category === group))];
-  const shown = CATEGORIES.flatMap(group => products.filter(item =>
-    item.category === group && (!category || group === category) && normalize(`${item.name} ${item.category}`).includes(normalize(query.trim())),
-  ));
+  const matches = searchProducts(products, query, products.length).products;
+  const shown = query.trim() ? matches.filter(item => !category || item.category === category) :
+    CATEGORIES.flatMap(group => matches.filter(item => item.category === group && (!category || group === category)));
   const total = cart.reduce((sum, row) => sum + row.quantity, 0);
   const stockInCart = (item: Product) => cart.filter(row => row.productId === item.id).reduce((sum, row) => sum + row.quantity, 0);
   const estimate = cart.reduce((sum, row) => {
@@ -82,10 +83,10 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
         <div><span className="pickup-icon"><Clock3 size={20} /></span><span><strong>Giờ tham khảo</strong><small>{store.hours}</small></span></div>
       </aside>
       <section id="menu" aria-labelledby="menu-title">
-        <div className="menu-heading"><div><h2 id="menu-title">Thực đơn</h2><p>{shown.length} món đồ uống</p></div>
+        <div className="menu-heading"><div><h2 id="menu-title">Thực đơn</h2><p>{shown.length} món</p></div>
           <label className="search"><Search size={19} /><input type="search" placeholder="Tìm món…" value={query} onChange={event => setQuery(event.target.value)} aria-label="Tìm món" /></label>
         </div>
-        <div className="category-row" aria-label="Nhóm đồ uống">{groups.map(group => {
+        <div className="category-row" aria-label="Nhóm món">{groups.map(group => {
           const Icon = group ? categories[CATEGORIES.findIndex(item => item === group)] : null;
           return <button key={group} type="button" className={category === group ? "selected" : ""} aria-pressed={category === group}
             onClick={() => setCategory(group)}>{Icon && <Icon size={16} />}{group || "Tất cả"}</button>;
@@ -100,7 +101,7 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
                 onClick={() => { setNotice(""); setProduct(item); }}><Plus size={20} /></button></div>
             </div>
           </article>;
-        })}</div> : <Empty title="Không tìm thấy món" text="Thử từ khóa khác hoặc chọn một nhóm đồ uống khác." />}
+        })}</div> : <Empty title="Không tìm thấy món" text="Thử từ khóa khác hoặc chọn một nhóm món khác." />}
       </section>
     </main>
     <ShopFooter name={store.name} />
