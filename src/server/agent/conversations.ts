@@ -1,7 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import type { ChatAction, ChatState } from "../../lib/chat";
+import { localDate } from "../../lib/domain";
 import { db } from "../db";
-import type { ChatActor } from "../drafts";
-import { conversations } from "../schema";
+import { latestChatOrder, type ChatActor } from "../drafts";
+import { AppError } from "../errors";
+import { agentActions, agentRuns, conversations, messages } from "../schema";
 
 const scope = (actor: ChatActor) => and(eq(conversations.storeId, actor.storeId), eq(conversations.channel, actor.kind),
   actor.kind === "CUSTOMER" ? eq(conversations.guestHash, actor.guestHash) : eq(conversations.sellerId, actor.sellerId));
@@ -13,4 +16,62 @@ export async function findConversation(actor: ChatActor, create = false) {
   }).onConflictDoNothing();
   const [conversation] = await db.select().from(conversations).where(scope(actor));
   return conversation;
+}
+
+export async function conversationMessages(conversationId: string, max: number) {
+  const rows = await db.select({ id: messages.id, role: messages.role, content: messages.content }).from(messages)
+    .where(eq(messages.conversationId, conversationId)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(max);
+  return rows.reverse();
+}
+
+export async function conversationActions(actor: ChatActor, conversationId: string): Promise<ChatAction[]> {
+  if (actor.kind !== "SELLER") throw new AppError(403, "Chỉ người bán được xem nhật ký trợ lý.");
+  const [conversation] = await db.select({ id: conversations.id }).from(conversations).where(and(scope(actor), eq(conversations.id, conversationId)));
+  if (!conversation) throw new AppError(404, "Không tìm thấy hội thoại.");
+  const rows = await db.select({ id: agentActions.toolCallId, requestId: agentRuns.requestId, name: agentActions.tool, status: agentActions.resultStatus,
+    elapsedMs: agentActions.elapsedMs }).from(agentActions).innerJoin(agentRuns, eq(agentRuns.id, agentActions.runId))
+    .where(eq(agentRuns.conversationId, conversationId)).orderBy(desc(agentActions.createdAt), desc(agentActions.id)).limit(40);
+  return rows.reverse().map(({ id, requestId, ...row }) => ({ ...row, id: `${requestId}:${id}`, status: row.status as ChatAction["status"] }));
+}
+
+export async function getChatState(actor?: ChatActor): Promise<ChatState> {
+  if (!actor) return { conversationId: null, messages: [], order: null };
+  const conversation = await findConversation(actor);
+  if (!conversation) return { conversationId: null, messages: [], order: null };
+  const [messages, order, actions] = await Promise.all([
+    conversationMessages(conversation.id, 60), latestChatOrder(actor, conversation.id),
+    actor.kind === "SELLER" ? conversationActions(actor, conversation.id) : undefined,
+  ]);
+  return { conversationId: conversation.id, messages, order, actions };
+}
+
+export async function startRun(actor: ChatActor, conversationId: string, requestId: string, model: string, message: string, dailyBudget: number) {
+  return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('autosell-agent-budget'))`);
+    await tx.update(agentRuns).set({ state: "ABANDONED", tokensIn: agentRuns.reservedTokens, reservedTokens: 0 })
+      .where(and(eq(agentRuns.state, "RUNNING"), lt(agentRuns.createdAt, new Date(Date.now() - 2 * 60 * 1000))));
+    const [active] = await tx.select({ id: agentRuns.id }).from(agentRuns).where(and(
+      eq(agentRuns.conversationId, conversationId), eq(agentRuns.state, "RUNNING"),
+    ));
+    if (active) throw new AppError(409, "Hội thoại đang chờ câu trả lời. Vui lòng thử lại sau.");
+    const dayStart = new Date(`${localDate()}T00:00:00+07:00`);
+    const [usage] = await tx.select({ total: sql<number>`coalesce(sum(${agentRuns.tokensIn} + ${agentRuns.tokensOut} + ${agentRuns.reservedTokens}), 0)::int` })
+      .from(agentRuns).where(gte(agentRuns.createdAt, dayStart));
+    const reservation = Math.min(24000, dailyBudget - usage.total);
+    if (reservation < 3000) throw new AppError(429, "Trợ lý đã đạt hạn mức sử dụng hôm nay.");
+    const [run] = await tx.insert(agentRuns).values({ conversationId, requestId, model, actorKind: actor.kind,
+      reservedTokens: reservation,
+    }).returning({ id: agentRuns.id, createdAt: agentRuns.createdAt });
+    await tx.insert(messages).values({ conversationId, role: "USER", content: message });
+    return { ...run, reservation };
+  });
+}
+
+export async function finishRun(id: string, conversationId: string, text: string, usage: { input: number; output: number },
+  state: "OK" | "ERROR" | "ABORTED", elapsedMs: number) {
+  await db.transaction(async tx => {
+    const [closed] = await tx.update(agentRuns).set({ state, tokensIn: usage.input, tokensOut: usage.output,
+      reservedTokens: 0, elapsedMs }).where(and(eq(agentRuns.id, id), eq(agentRuns.state, "RUNNING"))).returning({ id: agentRuns.id });
+    if (closed && text.trim()) await tx.insert(messages).values({ conversationId, role: "ASSISTANT", content: text.slice(0, 5000) });
+  });
 }

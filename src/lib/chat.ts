@@ -1,0 +1,21 @@
+import type { Order } from "./domain";
+
+export const CHAT_TOOL_LABELS: Readonly<Record<string, string>> = {
+  search_products: "Tra món", get_product_options: "Kiểm tra tùy chọn", get_product_stock: "Kiểm tra món còn bán",
+  get_applicable_promotions: "Tìm mã giảm giá", calculate_cart: "Tính tiền", create_draft_order: "Chuẩn bị đơn",
+  update_draft_order: "Cập nhật đơn", get_order: "Đọc trạng thái đơn", get_sales_summary: "Đọc báo cáo",
+  unknown_tool: "Yêu cầu công cụ ngoài phạm vi",
+};
+
+export type ChatProduct = { id: string; sku: string; name: string; price: number; available: boolean };
+export type ChatMessage = { id: string; role: "USER" | "ASSISTANT"; content: string };
+export type ChatAction = { id: string; name: string; status: "RUNNING" | "OK" | "REJECTED" | "ERROR"; elapsedMs?: number };
+export type ChatState = { conversationId: string | null; messages: ChatMessage[]; order: Order | null; actions?: ChatAction[] };
+export type ChatEvent =
+  | { type: "text"; text: string }
+  | { type: "action"; action: ChatAction }
+  | { type: "progress"; label: string }
+  | { type: "products"; products: ChatProduct[] }
+  | { type: "order"; order: Order }
+  | { type: "error"; message: string }
+  | { type: "done" };

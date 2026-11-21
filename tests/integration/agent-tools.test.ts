@@ -10,12 +10,13 @@ process.env.DATABASE_URL = url;
 
 let invoke: (context: "first" | "second" | "owner", name: string, input: unknown) => Promise<unknown>;
 let close: () => Promise<void>;
+let checkBudget: () => Promise<unknown>;
 
 beforeAll(async () => {
   const { db, closeDatabase } = await import("../../src/server/db");
   close = closeDatabase;
   const { stores, users, guestSessions } = await import("../../src/server/schema");
-  const { findConversation } = await import("../../src/server/agent/conversations");
+  const { findConversation, startRun } = await import("../../src/server/agent/conversations");
   const { createTools } = await import("../../src/server/agent/tools");
   const [store] = await db.select().from(stores).where(eq(stores.slug, "quan-ha"));
   const [owner] = await db.select().from(users).where(eq(users.email, "owner@quanha.local"));
@@ -27,6 +28,7 @@ beforeAll(async () => {
     owner: { ...base, kind: "SELLER", sellerId: owner.id, role: "OWNER" },
   } satisfies Record<string, ChatActor>;
   const conversations = await Promise.all(Object.values(actors).map(actor => findConversation(actor, true)));
+  checkBudget = () => startRun(actors.second, conversations[1].id, randomUUID(), "test-only", "Xin chào", 1);
   invoke = async (context, name, input) => {
     const index = Object.keys(actors).indexOf(context);
     const observe = async (_name: string, _callId: string, _input: unknown, run: () => Promise<unknown>) => run();
@@ -35,6 +37,10 @@ beforeAll(async () => {
     if (!execute) throw new Error("Tool is not allowed");
     return execute(input, { toolCallId: randomUUID(), messages: [] });
   };
+});
+
+it("rejects a turn before model invocation when the daily budget cannot cover it", async () => {
+  await expect(checkBudget()).rejects.toMatchObject({ status: 429 });
 });
 
 afterAll(async () => { if (close) await close(); });
