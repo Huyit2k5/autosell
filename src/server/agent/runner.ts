@@ -9,7 +9,7 @@ import { db } from "../db";
 import { latestChatOrder, type ChatActor } from "../drafts";
 import { AppError } from "../errors";
 import { agentActions } from "../schema";
-import { conversationMessages, findConversation, finishRun, startRun } from "./conversations";
+import { conversationMessages, findConversation, finishRun, focusSellerOrder, startRun } from "./conversations";
 import { agentLimits, bedrockModel } from "./model";
 import { isDraftWrite } from "./policies";
 import { createTools } from "./tools";
@@ -91,6 +91,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
           if (write) written = order;
           await audit(callId, name, input, "OK", Date.now() - began);
           if (order) {
+            if (actor.kind === "SELLER") await focusSellerOrder(actor, conversation.id, order.id);
             emit({ type: "order", order });
           }
           if (name === "search_products") {

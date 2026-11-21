@@ -1,0 +1,2 @@
+ALTER TABLE "conversations" ADD COLUMN "focus_order_id" uuid;--> statement-breakpoint
+ALTER TABLE "conversations" ADD CONSTRAINT "conversations_focus_order_id_orders_id_fk" FOREIGN KEY ("focus_order_id") REFERENCES "public"."orders"("id") ON DELETE set null ON UPDATE no action;

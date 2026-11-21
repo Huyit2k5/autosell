@@ -34,6 +34,11 @@ export async function conversationActions(actor: ChatActor, conversationId: stri
   return rows.reverse().map(({ id, requestId, ...row }) => ({ ...row, id: `${requestId}:${id}`, status: row.status as ChatAction["status"] }));
 }
 
+export async function focusSellerOrder(actor: ChatActor, conversationId: string, orderId: string) {
+  if (actor.kind !== "SELLER") return;
+  await db.update(conversations).set({ focusOrderId: orderId }).where(and(scope(actor), eq(conversations.id, conversationId)));
+}
+
 export async function getChatState(actor?: ChatActor): Promise<ChatState> {
   if (!actor) return { conversationId: null, messages: [], order: null };
   const conversation = await findConversation(actor);

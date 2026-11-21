@@ -1,13 +1,14 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ClipboardList, History, LogOut, Package, Settings2 } from "lucide-react";
+import { Bot, ClipboardList, History, LogOut, Package, Settings2 } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/client";
 import { type Seller, type Store } from "@/lib/domain";
 import { Brand } from "./common";
 
 const links = [
+  { href: "/assistant", label: "Trợ lý", icon: Bot },
   { href: "/inbox", label: "Hộp đơn", icon: ClipboardList },
   { href: "/orders", label: "Lịch sử đơn", icon: History },
   { href: "/products", label: "Sản phẩm", icon: Package },

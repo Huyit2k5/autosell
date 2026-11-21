@@ -22,8 +22,9 @@ export async function latestChatOrder(actor: ChatActor, conversationId: string) 
       actor.kind === "CUSTOMER" ? eq(conversations.guestHash, actor.guestHash) : eq(conversations.sellerId, actor.sellerId),
     ));
     if (!conversation) return null;
+    const focus = actor.kind === "SELLER" ? conversation.focusOrderId : null;
     const [row] = await tx.select().from(orders).where(and(
-      eq(orders.storeId, actor.storeId), eq(orders.conversationId, conversationId),
+      eq(orders.storeId, actor.storeId), focus ? eq(orders.id, focus) : eq(orders.conversationId, conversationId),
       actor.kind === "CUSTOMER" ? eq(orders.guestHash, actor.guestHash) : undefined,
     )).orderBy(desc(orders.createdAt)).limit(1);
     return row ? (await hydrateOrders([row], tx))[0] : null;

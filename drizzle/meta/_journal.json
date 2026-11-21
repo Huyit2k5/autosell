@@ -36,6 +36,13 @@
       "when": 1795231362604,
       "tag": "0004_approval_and_mock_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795232887844,
+      "tag": "0005_remember_seller_order",
+      "breakpoints": true
     }
   ]
 }

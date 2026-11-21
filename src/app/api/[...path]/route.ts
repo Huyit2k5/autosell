@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { localDate, STORE_NAME } from "@/lib/domain";
 import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, seller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
-import { getChatState } from "@/server/agent/conversations";
+import { conversationActions, getChatState } from "@/server/agent/conversations";
 import { openChat } from "@/server/agent/runner";
 import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
@@ -109,6 +109,22 @@ async function route(request: NextRequest, { params }: Context) {
           return respond(await placeOrder(id, session.hash, verify.checkout.parse(await body(request))), 201);
         }
         if (method === "GET" && subId) return respond(await trackedOrder(id, verify.uuid.parse(subId), session.hash));
+      }
+    }
+    if (area === "assistant") {
+      const user = await requireSeller(request);
+      const store = await storeForSeller(user.storeId);
+      const actor = { kind: "SELLER", sellerId: user.id, storeId: user.storeId, slug: store.slug, role: user.role } as const;
+      if (id === "chat" && !operation) {
+        if (method === "GET") return respond(await getChatState(actor));
+        if (method === "POST") {
+          const input = verify.chatMessage.parse(await body(request));
+          await limit(`seller-chat:${user.id}`, 15, 60);
+          return chatResponse(await openChat(actor, input.message, request.signal));
+        }
+      }
+      if (id === "sessions" && operation && subId === "actions" && method === "GET") {
+        return respond(await conversationActions(actor, verify.uuid.parse(operation)));
       }
     }
     if (area === "auth" && method === "POST" && !operation) {

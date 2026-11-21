@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Options } from "../lib/domain";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
@@ -75,6 +75,7 @@ export const conversations = pgTable("conversations", {
   channel: channel().notNull(),
   guestHash: text("guest_hash").references(() => guestSessions.hash),
   sellerId: uuid("seller_id").references(() => users.id),
+  focusOrderId: uuid("focus_order_id").references((): AnyPgColumn => orders.id, { onDelete: "set null" }),
   createdAt: created(),
 }, t => [
   unique().on(t.storeId, t.guestHash), unique().on(t.storeId, t.sellerId),
