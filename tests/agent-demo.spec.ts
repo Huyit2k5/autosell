@@ -26,6 +26,59 @@ async function chat(client: APIRequestContext, message: string, endpoint = chatU
   return events;
 }
 
+test("gửi bằng Enter, xuống dòng bằng Shift+Enter và giữ Enter khi đang chọn dấu", async ({ page }) => {
+  await page.goto(shop);
+  await page.getByRole("button", { name: "Mở trợ lý TwoChickens" }).click();
+  const message = "Trà đào còn hàng không?";
+  const input = page.getByLabel("Tin nhắn");
+  await input.fill(message);
+  await expect(page.getByRole("button", { name: "Gửi", exact: true })).toBeEnabled();
+
+  await input.press("Shift+Enter");
+  await expect(input).toHaveValue(`${message}\n`);
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(input).toHaveValue(`${message}\n`);
+
+  await input.press("Enter");
+  const history = page.getByRole("log", { name: "Hội thoại" });
+  await expect(history.getByText(message, { exact: true })).toHaveCount(1);
+  await expect(history.getByText(/Trà đào hiện còn hàng/)).toBeVisible();
+  await expect(input).toHaveValue("");
+});
+
+test("bỏ dòng trống ở đầu và cuối phản hồi, giữ ngắt đoạn bên trong", async ({ page }) => {
+  const streamedText = "Chào anh/chị!\n\nMình cần gì ạ?";
+  const savedText = "Phản hồi đã lưu.\n\nĐoạn thứ hai.";
+  let releaseHistory!: () => void;
+  const waitForStreamCheck = new Promise<void>(resolve => { releaseHistory = resolve; });
+  let submitted = false;
+  await page.route(`**${chatURL}`, async route => {
+    if (route.request().method() === "POST") {
+      submitted = true;
+      const events: ChatEvent[] = [{ type: "text", text: "\n\n" }, { type: "text", text: `${streamedText}\n` }, { type: "done" }];
+      await route.fulfill({ contentType: "application/x-ndjson", body: events.map(event => JSON.stringify(event)).join("\n") + "\n" });
+    } else if (submitted) {
+      await waitForStreamCheck;
+      const state: ChatState = { conversationId: null, order: null,
+        messages: [{ id: "test-reply", role: "ASSISTANT", content: `\n\n${savedText}\n` }] };
+      await route.fulfill({ json: state });
+    } else {
+      await route.continue();
+    }
+  });
+
+  await page.goto(shop);
+  await page.getByRole("button", { name: "Mở trợ lý TwoChickens" }).click();
+  const history = page.getByRole("log", { name: "Hội thoại" });
+  try {
+    await send(page, "Xin chào!");
+    await expect(history.getByText(/Chào anh\/chị/)).toHaveJSProperty("textContent", streamedText);
+  } finally {
+    releaseHistory();
+  }
+  await expect(history.getByText(/Phản hồi đã lưu/)).toHaveJSProperty("textContent", savedText);
+});
+
 test("chuyển hướng câu hỏi ngoài phạm vi ở cả hai kênh mà không gọi tool", async ({ playwright }, info) => {
   const baseURL = info.project.use.baseURL!;
   const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });

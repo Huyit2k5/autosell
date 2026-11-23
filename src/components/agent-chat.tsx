@@ -120,7 +120,7 @@ export function AgentChat({ endpoint, seller = false, visible = true }: { endpoi
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || active.current) return;
+    if (!ready || !message || active.current) return;
     const controller = new AbortController();
     active.current = controller;
     const id = crypto.randomUUID();
@@ -167,6 +167,7 @@ export function AgentChat({ endpoint, seller = false, visible = true }: { endpoi
     }
   }
 
+  const visibleReply = reply.trim();
   return <div className={seller ? "assistant-workspace" : undefined}>
     <section className="panel chat-panel" aria-labelledby={seller ? "assistant-chat-title" : "shop-chat-title"}>
       <div className="chat-heading"><span className="brand-mark"><Bot size={20} /></span><div>
@@ -175,8 +176,10 @@ export function AgentChat({ endpoint, seller = false, visible = true }: { endpoi
       </div></div>
       <div ref={history} className="chat-history" role="log" aria-label="Hội thoại">
         {!state.messages.length && ready && <p className="chat-empty"><MessageCircle size={18} />{seller ? "Bạn muốn kiểm tra đơn nào?" : "Bạn muốn uống gì hôm nay?"}</p>}
-        {state.messages.map(item => <p className={`chat-message ${item.role === "USER" ? "from-user" : ""}`} key={item.id}>{item.content}</p>)}
-        {reply && <p className="chat-message">{reply}</p>}
+        {state.messages.map(item => <p className={`chat-message ${item.role === "USER" ? "from-user" : ""}`} key={item.id}>
+          {item.role === "ASSISTANT" ? item.content.trim() : item.content}
+        </p>)}
+        {visibleReply && <p className="chat-message">{visibleReply}</p>}
         {products.length > 0 && <ul className="chat-products" aria-label="Món tìm được">{products.map(item => <li key={item.id}>
           <span>{item.name}</span><strong>{item.available ? money(item.price) : "Hết hàng"}</strong>
         </li>)}</ul>}
@@ -185,9 +188,14 @@ export function AgentChat({ endpoint, seller = false, visible = true }: { endpoi
       {sending && <p className="chat-progress" role="status">{progress || "Đang trả lời…"}</p>}
       {problem && <p className="alert chat-alert" role="alert">{problem}</p>}
       <form className="chat-form" onSubmit={send}>
-        <label className="chat-input">Tin nhắn<textarea rows={2} value={draft} maxLength={1600}
+        <label className="chat-input">Tin nhắn<textarea rows={2} value={draft} maxLength={1600} enterKeyHint="send"
           placeholder={seller ? "Ví dụ: Doanh thu hôm nay?" : "Ví dụ: 2 trà sữa trân châu ít ngọt"}
-          onChange={event => setDraft(event.target.value)} /></label>
+          onChange={event => setDraft(event.target.value)}
+          onKeyDown={event => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            if (!event.repeat) event.currentTarget.form?.requestSubmit();
+          }} /></label>
         <button className="button" type="submit" disabled={!ready || sending || !draft.trim()}><Send size={16} /> Gửi</button>
       </form>
     </section>
