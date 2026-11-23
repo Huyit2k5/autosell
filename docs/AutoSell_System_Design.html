@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Thiết kế hệ thống TwoChickens</title>
+  <style>
+    :root {
+      --paper: #f7f5ed;
+      --white: #fffef9;
+      --ink: #18332f;
+      --muted: #49625b;
+      --line: #c9d8cf;
+      --teal: #006451;
+      --mint: #e1f2e8;
+      --honey: #fff0c6;
+      --warm: #944424;
+      --radius: 18px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 55px; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.57 system-ui, sans-serif; }
+    [hidden] { display: none !important; }
+    a { color: var(--teal); text-underline-offset: .2em; }
+    :focus-visible { outline: 3px solid var(--teal); outline-offset: 4px; }
+    h1, h2, h3, h4, p { margin: 0; }
+    h2 { font-size: clamp(1.7rem, 4vw, 2.45rem); line-height: 1.12; letter-spacing: -.035em; }
+    h3 { font-size: 1.16rem; line-height: 1.27; }
+    h4 { font-size: 1rem; }
+    code { font: .88em/1.45 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    ol, ul { padding-inline-start: 1.25rem; }
+    .wrap { width: min(1100px, calc(100% - 44px)); margin-inline: auto; }
+    .hero { padding: 55px 0 42px; background: #113c34; color: #fffdf1; border-bottom: 7px solid #dfb859; }
+    .hero h1 { max-width: 1050px; font-size: clamp(2.55rem, 7vw, 4.25rem); line-height: 1.02; letter-spacing: -.065em; }
+    .hero p { max-width: 690px; color: #d7e9e0; font-size: 1.07rem; margin-top: 20px; }
+    .hero .version { display: inline-block; margin-top: 22px; color: #ffe7a5; font-size: .86rem; }
+    .navigation { position: sticky; z-index: 2; top: 0; background: var(--white); border-bottom: 1px solid var(--line); }
+    .navigation .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; min-height: 54px; padding-block: 8px; }
+    .navigation a { font-size: .91rem; font-weight: 680; text-decoration: none; padding-block: 5px; }
+    .navigation a:hover { text-decoration: underline; }
+    main > section { padding: 47px 0; border-bottom: 1px solid var(--line); }
+    .intro { display: grid; grid-template-columns: 1fr minmax(240px, 410px); align-items: end; gap: 12px 26px; margin-bottom: 23px; }
+    .intro p, .muted { color: var(--muted); }
+    .panel, .node, .lane, .data-card, details { border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); }
+    .panel { padding: clamp(14px, 3vw, 24px); }
+    .node { min-width: 0; padding: 13px 16px; }
+    .node strong, .node b { display: block; }
+    .node small { display: block; color: var(--muted); margin-top: 4px; }
+    .node span { display: block; font-size: .91rem; color: var(--muted); margin-top: 4px; }
+    .mint { background: var(--mint); }
+    .honey { background: var(--honey); }
+    .actor-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .connector { position: relative; min-height: 28px; display: grid; place-items: center; }
+    .connector::before { content: ""; position: absolute; inset: 0 auto 6px; border-left: 2px solid #69998b; }
+    .connector::after { content: ""; position: absolute; bottom: 2px; border: 5px solid transparent; border-top-color: #69998b; border-bottom: 0; }
+    .connector span { position: relative; margin-left: 134px; color: var(--muted); font-size: .75rem; max-width: 132px; padding-inline: 5px; background: var(--white); }
+    .gateway { background: #f0f4ed; text-align: center; }
+    .services { display: grid; grid-template-columns: 1fr 1fr 28px .82fr; align-items: stretch; gap: 8px; }
+    .exchange { align-self: center; color: var(--teal); font-weight: 750; font-size: 1.3rem; text-align: center; }
+    .database { background: #dceddd; text-align: center; }
+    .sources { margin-top: 12px; font-size: .82rem; color: var(--muted); }
+    .sources a { display: inline-block; margin-right: 11px; }
+    .lanes, .data-grid, .deploy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .lane { overflow: clip; }
+    .lane > header { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+    .lane > header p { margin-top: 4px; color: var(--muted); font-size: .9rem; }
+    .steps { list-style: none; counter-reset: step; margin: 0; padding: 15px 19px 16px; }
+    .steps > li { position: relative; counter-increment: step; padding: 0 0 17px 40px; }
+    .steps > li:last-child { padding-bottom: 0; }
+    .steps > li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: .76rem; font-weight: 750; background: var(--mint); color: var(--teal); }
+    .steps > li:not(:last-child)::after { content: ""; position: absolute; top: 29px; bottom: 4px; left: 12px; border-left: 2px solid var(--line); }
+    .steps p, .steps code, .data-card p { color: var(--muted); }
+    .steps p { font-size: .9rem; margin-top: 3px; }
+    .steps code { display: block; margin-top: 3px; font-size: .76rem; }
+    details { margin-top: 12px; padding: 10px 15px; }
+    summary { cursor: pointer; font-weight: 680; color: var(--teal); }
+    details ul { margin: 8px 0 3px; }
+    details li + li, .limits li + li { margin-top: 5px; }
+    .pipeline { display: grid; grid-template-columns: 1fr 20px 1fr 20px 1fr 20px 1fr; align-items: stretch; gap: 7px; }
+    .pipeline .node { padding: 13px; }
+    .role-box { margin-top: 18px; }
+    .role-options { display: flex; flex-wrap: wrap; gap: 7px; margin: 12px 0 10px; }
+    .role-options button { color: var(--teal); font: inherit; font-weight: 680; font-size: .87rem; border: 1px solid #9ebfb0; border-radius: 9px; background: var(--white); padding: 8px 11px; cursor: pointer; }
+    .role-options button[aria-pressed="true"] { background: var(--teal); color: white; border-color: var(--teal); }
+    .tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 13px; }
+    .tool-grid .node { padding: 10px 12px; }
+    .tool-grid code { display: inline-block; font-size: .78rem; background: #eef3ea; border-radius: 5px; margin: 4px 4px 0 0; padding: 2px 5px; }
+    .role-description { min-height: 1.5em; font-size: .9rem; }
+    .data-card { padding: 16px; }
+    .data-card p { font-size: .88rem; margin-top: 7px; }
+    .relationships { list-style: none; margin: 10px 0 0; padding: 0; }
+    .relationships li { display: grid; grid-template-columns: minmax(0, .83fr) 20px minmax(0, 1fr); align-items: center; gap: 5px; min-height: 34px; border-top: 1px solid #e6ebe2; }
+    .relationships code { font-size: .81rem; }
+    .relationships li > span { color: var(--teal); text-align: center; }
+    .banner { margin-top: 16px; background: #fff5db; border-left: 4px solid #c8833c; border-radius: 0 10px 10px 0; padding: 12px 15px; }
+    .banner strong { color: var(--warm); }
+    .limits { margin: 12px 0 2px; }
+
+    @media (max-width: 770px) {
+      .intro { grid-template-columns: 1fr; align-items: start; }
+      .services { grid-template-columns: 1fr 1fr; }
+      .services .exchange { display: none; }
+      .services .honey { grid-column: 1 / -1; }
+      .pipeline { grid-template-columns: 1fr 1fr; }
+      .pipeline .exchange { display: none; }
+      main > section { padding-block: 33px; }
+    }
+
+    @media (max-width: 570px) {
+      .wrap { width: calc(100% - 28px); }
+      .hero { padding: 37px 0 30px; }
+      .navigation .wrap { gap: 0 12px; }
+      .navigation a { font-size: .81rem; }
+      .lanes, .data-grid, .deploy-grid, .tool-grid { grid-template-columns: 1fr; }
+      .node { padding: 11px; }
+      .connector span { font-size: .69rem; }
+    }
+
+    @media (max-width: 380px) {
+      .actor-row, .services, .pipeline { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 330px) {
+      html { scroll-padding-top: 87px; }
+    }
+
+    @media print {
+      :root { --paper: #fff; }
+      .wrap { width: 100%; }
+      .hero { background: #fff; color: var(--ink); padding: 0 0 14px; border-bottom-width: 2px; }
+      .hero p, .hero .version { color: var(--muted); }
+      .navigation, .role-options { display: none; }
+      main > section { padding-block: 18px; }
+      .panel, .lane, .data-card, details { break-inside: avoid; }
+      .tool-grid [hidden] { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <h1>Thiết kế hệ thống TwoChickens</h1>
+      <p>Từ lúc khách chọn đồ uống đến lúc quán giao đơn. Sơ đồ cho thấy giao diện, backend, Agent và cơ sở dữ liệu phối hợp ở từng bước.</p>
+      <a class="version" href="https://github.com/Huyit2k5/autosell/commit/c2aa8623487f9839f02cf38ebf20bd383b1438fc">Mã nguồn tại commit <code>c2aa862</code></a>
+    </div>
+  </header>
+
+  <nav class="navigation" aria-label="Mục lục">
+    <div class="wrap">
+      <a href="#overview">Tổng quan</a>
+      <a href="#orders">Đặt món</a>
+      <a href="#agent">Agent</a>
+      <a href="#data">Dữ liệu</a>
+      <a href="#deployment">Triển khai</a>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section id="overview" aria-labelledby="overview-title">
+      <div class="intro">
+        <h2 id="overview-title">Một ứng dụng, hai nhóm người dùng</h2>
+        <p>Next.js phục vụ cả trang bán nước và màn hình vận hành. Backend xử lý giá, tồn kho, phân quyền và thay đổi trạng thái đơn.</p>
+      </div>
+      <div class="panel" role="group" aria-label="Sơ đồ tổng quan hệ thống">
+        <div class="actor-row">
+          <div class="node mint"><strong>Khách mua nước</strong><span>Xem menu, đặt qua giỏ hoặc chat, theo dõi đơn.</span><small>Phiên khách gắn với trình duyệt</small></div>
+          <div class="node mint"><strong>Nhân viên và chủ quán</strong><span>Đăng nhập để duyệt đơn, theo dõi pha chế và vận hành quán.</span><small>Tài khoản Staff hoặc Owner</small></div>
+        </div>
+        <div class="connector" aria-hidden="true"><span>Yêu cầu HTTPS</span></div>
+        <div class="node gateway"><strong>Caddy → Next.js</strong><span>Caddy nhận HTTPS khi chạy Compose. Next.js hiển thị trang và xử lý <code>/api/…</code>.</span></div>
+        <div class="connector" aria-hidden="true"><span>Kiểm tra phiên và quyền</span></div>
+        <div class="services">
+          <div class="node"><strong>Nghiệp vụ bán hàng</strong><span>Menu, đơn, tồn kho, khuyến mãi, báo cáo và thanh toán mô phỏng.</span></div>
+          <div class="node"><strong>Agent Runner</strong><span>Quản lý hội thoại, cấp công cụ theo vai trò và chuyển kết quả về giao diện.</span></div>
+          <span class="exchange" aria-hidden="true">⇄</span>
+          <div class="node honey"><strong>Amazon Bedrock</strong><span>Mô hình hiểu tin nhắn, đề xuất gọi công cụ và soạn câu trả lời.</span></div>
+        </div>
+        <div class="connector" aria-hidden="true"><span>Backend đọc và ghi</span></div>
+        <div class="node database"><strong>PostgreSQL · Drizzle ORM</strong><span>Lưu đơn, tồn kho, thanh toán, tài khoản, hội thoại và nhật ký công cụ.</span></div>
+      </div>
+      <details>
+        <summary>Các trang trong ứng dụng</summary>
+        <ul>
+          <li><strong>Khách.</strong> <code>/shop/[slug]</code> xem menu và chat, <code>/cart</code> gửi đơn từ giỏ, <code>/track/[id]</code> theo dõi đơn và <code>/pay/[id]</code> mở thanh toán mô phỏng.</li>
+          <li><strong>Nhân viên.</strong> Đăng nhập qua <code>/login</code> để dùng <code>/inbox</code>, <code>/assistant</code>, <code>/orders</code> và xem <code>/products</code>.</li>
+          <li><strong>Chủ quán.</strong> Có thêm quyền sửa menu, tồn kho và dùng <code>/settings/store</code> để cập nhật thông tin quán.</li>
+        </ul>
+      </details>
+      <p class="sources"><a href="../src/app/api/[...path]/route.ts">API Next.js</a><a href="../src/server/db.ts">Kết nối PostgreSQL</a><a href="../compose.yml">Docker Compose</a></p>
+    </section>
+
+    <section id="orders" aria-labelledby="orders-title">
+      <div class="intro">
+        <h2 id="orders-title">Hai luồng đặt món</h2>
+        <p>Điểm chung là quán duyệt đơn trước khi pha. Thời điểm ghi nhận tiền phụ thuộc vào đơn được đặt từ giỏ hay từ chat.</p>
+      </div>
+      <div class="lanes">
+        <article class="lane">
+          <header class="mint"><h3>Đặt trực tiếp từ menu</h3><p>Khách trả tiền mặt khi nhận đồ.</p></header>
+          <ol class="steps">
+            <li><h4>Chọn món và tùy chọn</h4><p>Giỏ được lưu trên trình duyệt. Backend báo lại giá, phụ thu và khả dụng.</p><code>POST /api/shop/{slug}/quote</code></li>
+            <li><h4>Gửi đơn cho quán</h4><p>Backend kiểm tra báo giá và khóa chống gửi trùng, rồi lưu đơn cùng các dòng món.</p><code>PENDING_CONFIRMATION</code></li>
+            <li><h4>Nhân viên xác nhận</h4><p>Backend kiểm tra tồn lần nữa và trừ số lượng cần dùng trong giao dịch xác nhận.</p><code>CONFIRMED</code></li>
+            <li><h4>Pha chế và báo khách đến lấy</h4><p>Khách theo dõi tiến trình và xuất trình mã đơn tại quầy.</p><code>PREPARING → READY</code></li>
+            <li><h4>Thu tiền mặt và giao đồ</h4><p>Hệ thống ghi giao dịch tiền mặt khi nhân viên hoàn tất đơn.</p><code>COMPLETED</code></li>
+          </ol>
+        </article>
+        <article class="lane">
+          <header class="honey"><h3>Đặt qua Agent</h3><p>Hỗ trợ chat khách và trợ lý người bán.</p></header>
+          <ol class="steps">
+            <li><h4>Nhắn yêu cầu đặt món</h4><p>Agent tra menu, hỏi phần còn thiếu và gọi backend tính tiền.</p><code>/api/shop/{slug}/chat · /api/assistant/chat</code></li>
+            <li><h4>Lưu đơn nháp</h4><p>Agent có thể tạo hoặc sửa đơn đang chờ. Giao diện hiển thị đơn do backend trả về.</p><code>PENDING_CONFIRMATION</code></li>
+            <li><h4>Người bán duyệt phiên bản hiện tại</h4><p>Backend kiểm tra mã duyệt dùng một lần, giá và tồn. Khi duyệt thành công, tồn được trừ và yêu cầu QR được tạo.</p><code>CONFIRMED → PAYMENT_PENDING</code></li>
+            <li><h4>Nhận kết quả thanh toán mô phỏng</h4><p>Webhook kiểm tra HMAC, số tiền và sự kiện trùng trước khi cập nhật đơn.</p><code>PAID hoặc PAYMENT_FAILED</code></li>
+            <li><h4>Pha chế và giao đồ</h4><p>Sau khi thanh toán thành công, nhân viên cập nhật tiến trình tại hộp đơn.</p><code>PREPARING → READY → COMPLETED</code></li>
+          </ol>
+        </article>
+      </div>
+      <details>
+        <summary>Khi thanh toán lỗi hoặc quán hủy đơn</summary>
+        <ul>
+          <li>Người bán có thể tạo yêu cầu QR mới cho đơn ở trạng thái <code>PAYMENT_FAILED</code>.</li>
+          <li>Khi hủy đơn đã giữ tồn ở trạng thái <code>CONFIRMED</code>, <code>PAYMENT_PENDING</code> hoặc <code>PAYMENT_FAILED</code>, backend hoàn tồn. Đơn chat đã thanh toán được bảo vệ khỏi thao tác hủy qua luồng này.</li>
+          <li>Đơn QR đang chờ hiện cần người bán xử lý. Code chưa tự hết hạn theo mốc 15 phút trong kế hoạch.</li>
+        </ul>
+      </details>
+      <p class="sources"><a href="../src/server/orders.ts">Đơn hàng và tồn kho</a><a href="../src/server/drafts.ts">Đơn nháp</a><a href="../src/server/payment/approval.ts">Duyệt đơn chat</a><a href="../src/server/payment/service.ts">Thanh toán</a></p>
+    </section>
+
+    <section id="agent" aria-labelledby="agent-title">
+      <div class="intro">
+        <h2 id="agent-title">Agent xử lý một tin nhắn</h2>
+        <p>Bedrock chọn công cụ và viết câu trả lời. Backend xác thực dữ liệu, quyền truy cập và kết quả của công cụ.</p>
+      </div>
+      <div class="pipeline" role="group" aria-label="Sơ đồ xử lý tin nhắn">
+        <div class="node mint"><strong>API chat</strong><span>Xác định phiên, cửa hàng, vai trò và hạn mức.</span></div>
+        <span class="exchange" aria-hidden="true">→</span>
+        <div class="node"><strong>Agent Runner</strong><span>Nạp lịch sử và prompt theo vai trò. Mở lượt chạy và cấp công cụ phù hợp.</span></div>
+        <span class="exchange" aria-hidden="true">⇄</span>
+        <div class="node honey"><strong>Bedrock và công cụ</strong><span>Model yêu cầu gọi tool. Backend kiểm tra tham số bằng Zod và thực thi nghiệp vụ.</span></div>
+        <span class="exchange" aria-hidden="true">→</span>
+        <div class="node mint"><strong>Phản hồi trực tiếp</strong><span>Giao diện nhận văn bản, tiến độ hoặc dữ liệu đơn qua luồng NDJSON.</span></div>
+      </div>
+      <div class="panel role-box">
+        <h3 id="role-title">Công cụ theo vai trò</h3>
+        <div class="role-options" role="group" aria-labelledby="role-title">
+          <button type="button" data-role="0" data-message="Khách có thể tra thông tin công khai và thao tác trên đơn nháp của phiên mình." aria-pressed="false">Khách · 10 tool</button>
+          <button type="button" data-role="1" data-message="Nhân viên có thêm quyền tra hồ sơ và lịch sử mua trong cửa hàng." aria-pressed="false">Nhân viên · 11 tool</button>
+          <button type="button" data-role="2" data-message="Chủ quán có thêm công cụ xem doanh thu của cửa hàng theo ngày hoặc khoảng ngày." aria-pressed="false">Chủ quán · 12 tool</button>
+        </div>
+        <p class="muted role-description" id="role-description" aria-live="polite">Chọn vai trò để xem các nhóm công cụ được cấp.</p>
+        <div class="tool-grid">
+          <div class="node" data-min-role="0"><strong>Menu và thông tin quán</strong><code>search_products</code><code>get_product_options</code><code>get_product_stock</code><code>get_store_faq</code></div>
+          <div class="node" data-min-role="0"><strong>Giỏ hàng và ưu đãi</strong><code>get_applicable_promotions</code><code>calculate_cart</code><code>recommend_combos</code></div>
+          <div class="node" data-min-role="0"><strong>Đơn hàng</strong><code>get_order</code><code>create_draft_order</code><code>update_draft_order</code></div>
+          <div class="node" data-min-role="1"><strong>Hồ sơ và lần mua gần đây</strong><code>get_customer</code></div>
+          <div class="node" data-min-role="2"><strong>Doanh thu</strong><code>get_sales_summary</code></div>
+        </div>
+      </div>
+      <div class="banner"><strong>Quyền duyệt và ghi nhận thanh toán.</strong> Người bán duyệt bằng API riêng. Webhook hợp lệ ghi nhận kết quả QR. Prompt hướng Agent chuyển hướng câu ngoài lề, còn danh sách công cụ do backend kiểm soát.</div>
+      <p class="sources"><a href="../src/server/agent/runner.ts">Lượt chạy Agent</a><a href="../src/server/agent/policies.ts">Danh sách quyền</a><a href="../src/server/agent/tools.ts">Định nghĩa công cụ</a></p>
+    </section>
+
+    <section id="data" aria-labelledby="data-title">
+      <div class="intro">
+        <h2 id="data-title">Dữ liệu được lưu ở đâu</h2>
+        <p><code>stores</code> là mốc phân tách dữ liệu theo cửa hàng. Các mũi tên dưới đây đi từ bảng được tham chiếu đến bảng lưu liên kết.</p>
+      </div>
+      <div class="data-grid" role="group" aria-label="Sơ đồ các quan hệ dữ liệu chính">
+        <article class="data-card">
+          <h3>Menu, giá và tồn kho</h3>
+          <ul class="relationships">
+            <li><code>stores</code><span aria-hidden="true">→</span><code>products</code></li>
+            <li><code>products</code><span aria-hidden="true">→</span><code>inventory</code></li>
+            <li><code>products</code><span aria-hidden="true">→</span><code>product_option_groups</code></li>
+            <li><code>product_option_groups</code><span aria-hidden="true">→</span><code>product_options</code></li>
+          </ul>
+          <p><code>inventory_movements</code> lưu các lần trừ, hoàn và điều chỉnh tồn.</p>
+        </article>
+        <article class="data-card">
+          <h3>Đơn và giao dịch</h3>
+          <ul class="relationships">
+            <li><code>orders</code><span aria-hidden="true">→</span><code>order_items</code></li>
+            <li><code>orders</code><span aria-hidden="true">→</span><code>order_events</code></li>
+            <li><code>orders</code><span aria-hidden="true">→</span><code>payments</code></li>
+            <li><code>payments</code><span aria-hidden="true">→</span><code>payment_events</code></li>
+          </ul>
+          <p>Dòng món lưu tên, lựa chọn và giá đã tính khi ghi đơn. Nhật ký đơn lưu từng phiên bản và lần đổi trạng thái.</p>
+        </article>
+        <article class="data-card">
+          <h3>Hồ sơ, phiên và khuyến mãi</h3>
+          <ul class="relationships">
+            <li><code>stores</code><span aria-hidden="true">→</span><code>users · customers</code></li>
+            <li><code>users</code><span aria-hidden="true">→</span><code>seller_sessions</code></li>
+            <li><code>guest_sessions</code><span aria-hidden="true">→</span><code>orders · customers</code></li>
+            <li><code>customers</code><span aria-hidden="true">→</span><code>orders · promotions</code></li>
+          </ul>
+          <p>Đơn có thể gắn với hồ sơ khách. Mã ưu đãi có thể dùng chung trong quán hoặc chỉ cấp cho một hồ sơ.</p>
+        </article>
+        <article class="data-card">
+          <h3>Hội thoại và nhật ký Agent</h3>
+          <ul class="relationships">
+            <li><code>users · guest_sessions</code><span aria-hidden="true">→</span><code>conversations</code></li>
+            <li><code>conversations</code><span aria-hidden="true">→</span><code>messages · agent_runs</code></li>
+            <li><code>conversations</code><span aria-hidden="true">→</span><code>orders từ chat</code></li>
+            <li><code>agent_runs</code><span aria-hidden="true">→</span><code>agent_actions</code></li>
+          </ul>
+          <p>Mỗi lượt chạy ghi nhận model và token. Nhật ký công cụ lưu trạng thái thực thi và đầu vào đã lược bỏ thông tin chi tiết.</p>
+        </article>
+      </div>
+      <p class="sources"><a href="../src/server/schema.ts">Schema PostgreSQL</a><a href="../src/server/agent/conversations.ts">Lưu hội thoại và lượt chạy</a></p>
+    </section>
+
+    <section id="deployment" aria-labelledby="deployment-title">
+      <div class="intro">
+        <h2 id="deployment-title">Chạy thử và triển khai</h2>
+        <p>Ứng dụng dùng chung code nghiệp vụ và giao diện. Cấu hình môi trường quyết định cách kết nối mô hình và bật thanh toán mô phỏng.</p>
+      </div>
+      <div class="deploy-grid">
+        <div class="node"><strong>Máy phát triển</strong><span>Next.js kết nối PostgreSQL. Bộ kiểm thử có thể thay Bedrock bằng fixture cục bộ và dùng một cơ sở dữ liệu demo riêng.</span></div>
+        <div class="node mint"><strong>Cấu hình EC2 trong repo</strong><span>Docker Compose chạy Caddy, Next.js và PostgreSQL trên một EC2 ARM64. Runbook dùng vùng Singapore và IAM instance profile để gọi Bedrock.</span></div>
+      </div>
+      <details open>
+        <summary>Giới hạn cần nhớ khi đưa vào bán thật</summary>
+        <ul class="limits">
+          <li>Giỏ hàng hỗ trợ thu tiền mặt tại quầy. Đơn chat hiện duyệt qua luồng QR mô phỏng khi bật <code>PAYMENT_MODE=mock</code>.</li>
+          <li>Luồng QR hiện yêu cầu phiên khách gốc hoặc phiên người bán. Hạn thanh toán tự động và hoàn tồn khi hết hạn vẫn cần triển khai.</li>
+          <li>Lần rà soát đã tái hiện tình huống tạo hai phiên khách lúc mở giỏ và chat đồng thời, cùng lỗi khóa chéo khi gửi đơn từ hai luồng.</li>
+          <li>Bản ARM64 đã build cục bộ. Bedrock thật và luồng trên URL HTTPS triển khai vẫn cần được kiểm chứng.</li>
+        </ul>
+      </details>
+      <p class="sources"><a href="../compose.yml">Cấu hình Compose</a><a href="../infra/aws/stack.yml">Mẫu EC2</a><a href="./aws-deployment.md">Hướng dẫn triển khai</a><a href="../tests/fixtures/test-app.ts">Môi trường kiểm thử</a></p>
+    </section>
+  </main>
+  <script>
+    const roleButtons = document.querySelectorAll("[data-role]");
+    const toolGroups = document.querySelectorAll("[data-min-role]");
+    const description = document.getElementById("role-description");
+
+    function showRole(selected) {
+      for (const button of roleButtons) {
+        button.setAttribute("aria-pressed", String(button === selected));
+      }
+      for (const group of toolGroups) {
+        group.hidden = Number(group.dataset.minRole) > Number(selected.dataset.role);
+      }
+      description.textContent = selected.dataset.message;
+    }
+
+    for (const button of roleButtons) {
+      button.addEventListener("click", () => showRole(button));
+    }
+    if (roleButtons.length) showRole(roleButtons[0]);
+  </script>
+</body>
+</html>
