@@ -101,7 +101,27 @@ Sau khi cấu hình, chạy `npm run ai:smoke`. Lệnh kiểm tra model gọi to
 
 Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.
 
-`npm run ai:eval` chạy 30 ca và xuất `test-results/autosell-eval.md`. Mặc định Playwright và eval dùng fixture Bedrock cục bộ để kiểm tra luồng ứng dụng. Đặt `TEST_BEDROCK_LIVE=1` để chạy với mô hình Bedrock đã cấu hình và đo chất lượng xử lý ngôn ngữ thực tế. Dùng DB demo mới cho mỗi lần đo vì bộ test tạo đơn và thay đổi tồn kho.
+`npm run ai:eval` chạy 52 ca gồm tìm món, tư vấn, giỏ hàng, topping theo từng ly, calo theo cấu hình món, hội thoại nhiều lượt, giới hạn phạm vi, phân quyền, thanh toán giả lập và cách ly dữ liệu. Báo cáo ghi tỷ lệ đạt theo nhóm, công cụ gọi thành công, độ trễ, token và nguyên nhân từng ca chưa đạt.
+
+Mặc định eval dùng fixture Bedrock cục bộ và ghi `test-results/autosell-eval.md`. Đặt `TEST_AI_LIVE=1` và `LLM_PROVIDER` tương ứng với model đã cấu hình để đo qua API thật và ghi `test-results/autosell-eval-live.md`. `TEST_BEDROCK_LIVE=1` vẫn được hỗ trợ như tên cũ. Mỗi lần chạy cần một DB demo mới trong `TEST_DATABASE_URL` vì eval tạo đơn và đổi tồn kho. Khi chạy đồng thời, đặt `EVAL_PORT` khác nhau cho mỗi lần chạy.
+
+Các ca tư vấn, báo giá và từ chối thao tác còn đối chiếu phiên bản đơn trong PostgreSQL để phát hiện thay đổi ngoài yêu cầu. Báo cáo qua API thật chịu hạn mức token của ứng dụng. Khi cần chạy cả bộ trong một ngày, đặt `DAILY_TOKEN_BUDGET` đủ lớn trong phiên chạy eval trên DB demo.
+
+Dùng `EVAL_CASE_IDS` với danh sách mã ca phân cách bằng dấu phẩy để chạy nhanh một nhóm. `EVAL_RUN_NAME` thêm hậu tố vào tên báo cáo để giữ kết quả của từng lượt. Khi chạy bằng model thật, đặt `EVAL_CASE_FILE=evals/order-regressions.jsonl` để kiểm tra thêm các cách diễn đạt về đặt bằng mặc định, hỏi giá, mã hết hạn và sửa số lượng.
+
+## Topping và tùy chọn của từng ly
+
+Chạy migration trước khi dùng code mới. Các món hiện có giữ lựa chọn đầu tiên làm mặc định. Các đơn đã lưu vẫn hiển thị theo dữ liệu lúc lập đơn. Tạo DB demo mới để lấy menu mẫu có topping. Trên DB đang dùng, chủ quán cấu hình topping, giá, giới hạn và mặc định của từng món trong **Sản phẩm**. Nhân viên mở mục **Topping** trên hàng của món để đổi trạng thái còn bán. Mỗi topping gọi thêm tính một phần trên mỗi ly của dòng.
+
+Trong chat khách, thử “Cho 2 trà sữa trân châu. Một ly M ít ngọt, một ly L không đá thêm pudding. Báo tổng trước nhé.” Tổng demo là 82.000 đồng. Sau khi gửi “Chốt đơn đó giúp mình”, backend kiểm tra lại giỏ đã báo giá trước khi tạo đơn nháp hai dòng. Pudding chỉ xuất hiện trên dòng size L ở giỏ và phiếu pha chế. Nếu giá hoặc tùy chọn đổi, khách cần xem báo giá mới. Chạy các mã `T01,T02,T03,T04,T05` để kiểm tra riêng các tình huống topping.
+
+## Calo trên thực đơn
+
+Chạy migration để thêm cấu hình calo. Trong **Sản phẩm**, chủ quán nhập kcal mỗi phần theo size và mức đường, cùng kcal của từng phần topping gọi thêm. Giá trị cơ sở đã bao gồm thành phần trong công thức mặc định. Bật tùy chọn đổi đá giữ nguyên calo nếu định lượng nguyên liệu có calo thực sự giữ nguyên. Menu lọc theo cấu hình mặc định, còn hộp chọn món và giỏ cập nhật theo lựa chọn thực tế. Tổng kcal của giỏ xuất hiện khi có đủ số liệu cho mọi dòng.
+
+DB demo mới có số liệu minh họa trên năm món. Hỏi Agent “Gợi ý cho mình một ly trà trái cây ít ngọt, dưới 150 kcal và 40.000đ. Nếu thêm thạch dừa thì còn trong giới hạn không?” Trà đào M ít ngọt có 115 kcal demo, thêm thạch dừa thành 145 kcal và 37.000đ. Chạy `N01,N02,N03,N04,N05` để kiểm tra các ca calo và phạm vi tư vấn.
+
+Cách trình bày số liệu theo khẩu phần, tùy chọn và giỏ tham khảo từ [Starbucks](https://www.starbucks.com/menu/product/407/iced/nutrition), [Gong Cha Việt Nam](https://gongcha.com.vn/en/6-buoc-order/) và [McDonald’s](https://www.mcdonalds.com/us/en-us/about-our-food/nutrition-calculator.html).
 
 ## Khuyến mãi theo khách và FAQ
 
