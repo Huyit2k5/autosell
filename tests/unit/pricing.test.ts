@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CartItem, Product } from "../../src/lib/domain";
+import { cartKey, type CartItem, type Product } from "../../src/lib/domain";
 import { priceCart, type Promotion } from "../../src/server/pricing";
 
 const now = new Date("2026-11-21T10:00:00Z");
@@ -17,8 +17,39 @@ const milkTea: Product = {
 const cake: Product = { ...milkTea, id: "cake", sku: "BK01", name: "Bánh tiramisu", category: "Bánh ngọt", price: 45000, groups: [] };
 const items: CartItem[] = [{ productId: milkTea.id, quantity: 2, options: { sugar: "less" } }, { productId: cake.id, quantity: 1, options: {} }];
 const menu = [milkTea, cake];
+const teaWithToppings: Product = { ...milkTea, maxToppings: 2, includedToppings: ["Trân châu đen"], toppings: [
+  { code: "pudding", label: "Pudding", extra: 7000, available: true },
+  { code: "thach-dua", label: "Thạch dừa", extra: 5000, available: false },
+] };
 
 describe("quote pricing", () => {
+  it("prices toppings per cup and keeps different configurations as separate lines", () => {
+    const small: CartItem = { productId: milkTea.id, quantity: 1, options: { size: "m", sugar: "less" } };
+    const large: CartItem = { ...small, quantity: 2, options: { size: "l" }, toppings: ["pudding"] };
+    const quote = priceCart([small, large], [teaWithToppings], true);
+    expect(quote.total).toBe(129000);
+    expect(quote.items[0].toppingDetails).toBeUndefined();
+    expect(quote.items[1]).toMatchObject({ unitPrice: 47000, total: 94000, toppings: ["pudding"],
+      toppingDetails: [{ label: "Pudding", extra: 7000 }] });
+    const reordered = [small, large].map(({ options, quantity, productId, toppings }) => ({ options, quantity, productId, toppings }));
+    expect(priceCart(reordered, [teaWithToppings], true).quote).toBe(quote.quote);
+    expect(cartKey({ ...small, toppings: ["pudding"] })).not.toBe(cartKey(small));
+    expect(cartKey({ ...small, toppings: ["pudding", "thach-dua"] })).toBe(cartKey({ ...small, toppings: ["thach-dua", "pudding"] }));
+  });
+
+  it("validates sold-out, incompatible and excess toppings", () => {
+    const base = items[0];
+    expect(() => priceCart([{ ...base, toppings: ["thach-dua"] }], [teaWithToppings], true)).toThrow("đang hết");
+    expect(() => priceCart([{ ...base, toppings: ["syrup"] }], [teaWithToppings], true)).toThrow("không dùng được");
+    expect(() => priceCart([{ ...base, toppings: ["pudding", "pudding"] }], [teaWithToppings], true)).toThrow("mỗi loại một phần");
+  });
+
+  it("uses the configured default even when it is not first in the list", () => {
+    const [size, ...groups] = milkTea.groups;
+    const configured = { ...milkTea, groups: [{ ...size, defaultChoice: "l" }, ...groups] };
+    expect(priceCart([{ ...items[0], quantity: 1 }], [configured], true).items[0]).toMatchObject({ options: { size: "l" }, total: 40000 });
+  });
+
   it("applies the demo discount once and charges nothing for less sugar", () => {
     const quote = priceCart(items, menu, true, { code: demo.code, promotion: demo }, now);
     expect(quote).toMatchObject({ subtotal: 115000, discount: 10000, total: 105000, promotionCode: demo.code, warnings: [] });

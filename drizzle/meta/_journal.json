@@ -57,6 +57,27 @@
       "when": 1795245377962,
       "tag": "0007_customer_promotions_and_store_faq",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795411473491,
+      "tag": "0008_toppings_and_drink_defaults",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795412066540,
+      "tag": "0009_retain_chat_quotes",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795417751532,
+      "tag": "0010_menu_nutrition",
+      "breakpoints": true
     }
   ]
 }

@@ -1,13 +1,32 @@
 import { loadEnvConfig } from "@next/env";
 import { and, eq } from "drizzle-orm";
-import { STORE_NAME, STORE_SLUG, type Product } from "../src/lib/domain";
+import { STORE_NAME, STORE_SLUG, type NutritionProfile, type Product, type ProductNutrition, type Topping } from "../src/lib/domain";
 
 loadEnvConfig(process.cwd());
 
 const serveDemo = process.argv.includes("--demo");
 const size = { code: "size", choices: [{ code: "m", label: "Size M", extra: 0 }, { code: "l", label: "Size L", extra: 5000 }] } as const;
 const ice = { code: "ice", choices: [{ code: "normal", label: "Đá bình thường", extra: 0 }, { code: "less", label: "Ít đá", extra: 0 }, { code: "none", label: "Không đá", extra: 0 }] } as const;
-const sugar = { code: "sugar", choices: [{ code: "normal", label: "Ngọt bình thường", extra: 0 }, { code: "less", label: "Ít ngọt", extra: 0 }, { code: "none", label: "Không đường", extra: 0 }] } as const;
+const sugar = { code: "sugar", choices: [{ code: "normal", label: "Ngọt bình thường", extra: 0 }, { code: "less", label: "Ít ngọt", extra: 0 }, { code: "none", label: "Không thêm đường", extra: 0 }] } as const;
+const pearl: Topping = { code: "tran-chau-den", label: "Trân châu đen", extra: 5000, available: true, kcal: 55 };
+const jelly: Topping = { code: "thach-dua", label: "Thạch dừa", extra: 5000, available: true, kcal: 30 };
+const pudding: Topping = { code: "pudding", label: "Pudding", extra: 7000, available: true, kcal: 45 };
+const demoNutrition = (...profiles: NutritionProfile[]): ProductNutrition => ({ source: "demo", iceUnchanged: true, profiles });
+const drinkDetails: Record<string, Pick<Product, "toppings" | "maxToppings" | "includedToppings" | "flavor" | "ingredients" | "nutrition">> = {
+  TS01: { toppings: [pearl, jelly, pudding], maxToppings: 3, includedToppings: ["Trân châu đen"], flavor: "Béo, thơm trà", ingredients: "Trà đen, sữa, trân châu đường đen.",
+    nutrition: demoNutrition({ size: "m", sugar: "normal", kcal: 250 }, { size: "m", sugar: "less", kcal: 225 }, { size: "m", sugar: "none", kcal: 200 },
+      { size: "l", sugar: "normal", kcal: 300 }, { size: "l", sugar: "less", kcal: 270 }, { size: "l", sugar: "none", kcal: 240 }) },
+  TS02: { toppings: [pearl, jelly, { ...pudding, available: false }], maxToppings: 3, flavor: "Thơm trà rang, hậu vị thanh", ingredients: "Trà ô long, sữa." },
+  TC01: { toppings: [jelly], maxToppings: 1, flavor: "Trái cây, chua ngọt nhẹ", ingredients: "Trà đen và đào vàng.",
+    nutrition: demoNutrition({ size: "m", sugar: "normal", kcal: 135 }, { size: "m", sugar: "less", kcal: 115 }, { size: "m", sugar: "none", kcal: 95 },
+      { size: "l", sugar: "normal", kcal: 170 }, { size: "l", sugar: "less", kcal: 145 }, { size: "l", sugar: "none", kcal: 120 }) },
+  TC02: { toppings: [jelly], maxToppings: 1, flavor: "Thơm vải, vị trà thanh", ingredients: "Trà và vải." },
+  CF01: { flavor: "Đậm vị cà phê, béo ngọt", ingredients: "Cà phê phin và sữa đặc.",
+    nutrition: demoNutrition({ size: "m", kcal: 120 }, { size: "l", kcal: 155 }) },
+  CF02: { flavor: "Béo sữa, cà phê nhẹ", ingredients: "Sữa và cà phê." },
+  MT01: { flavor: "Matcha dịu và béo sữa", ingredients: "Matcha và sữa tươi." },
+  NC01: { flavor: "Chua ngọt tự nhiên", ingredients: "Cam ép." },
+};
 const drinks = [
   ["TS01", "Trà sữa trân châu", "Trà sữa thơm béo, trân châu đường đen dai mềm.", "Trà sữa", 35000, 30, true],
   ["TS02", "Trà sữa ô long", "Hương ô long rang nhẹ, hậu vị trà thanh.", "Trà sữa", 38000, 20, true],
@@ -23,6 +42,7 @@ const desserts = [
   ["BK02", "Bánh flan", "Flan mềm với caramel.", 20000, 15],
   ["BK03", "Croissant", "Bánh sừng bò bơ.", 30000, 0],
 ] as const;
+const dessertCalories: Record<string, number> = { BK01: 260, BK02: 135 };
 
 async function main() {
   const credentials = [
@@ -67,13 +87,15 @@ async function main() {
         { storeId: store.id, code: "LAN5", type: "FIXED", value: 5000, customerId: lanId, startAt: now, endAt },
       ]).onConflictDoNothing();
       for (const [sku, name, description, price, stock] of desserts) {
-        const [product] = await tx.insert(products).values({ storeId: store.id, sku, name, description, price, category: "Bánh ngọt" })
+        const kcal = dessertCalories[sku];
+        const [product] = await tx.insert(products).values({ storeId: store.id, sku, name, description, price, category: "Bánh ngọt",
+          nutrition: kcal === undefined ? null : demoNutrition({ kcal }) })
           .onConflictDoNothing().returning({ id: products.id });
         if (product) await tx.insert(inventory).values({ productId: product.id, stock });
       }
       for (const [sku, name, description, category, price, stock, withSugar] of drinks) {
         const [product] = await tx.insert(products).values({
-          storeId: store.id, sku, name, description, category, price, image: `/drinks/${sku.toLowerCase()}.webp`,
+          storeId: store.id, sku, name, description, category, price, image: `/drinks/${sku.toLowerCase()}.webp`, ...drinkDetails[sku],
         }).onConflictDoNothing().returning();
         if (!product) continue;
         await tx.insert(inventory).values({ productId: product.id, stock });

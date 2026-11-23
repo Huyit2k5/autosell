@@ -111,6 +111,52 @@ test("xử lý phần đặt món khi khách hỏi lẫn chuyện ngoài lề", 
   } finally { await guest.dispose(); }
 });
 
+test("tra Trà đào trước khi ghi đơn và phục hồi nếu model gửi nhầm mã món", async ({ playwright }, info) => {
+  const baseURL = info.project.use.baseURL!;
+  const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  try {
+    const events = await chat(guest, "cho anh 1 ly trà đào đi");
+    expect(events.find(event => event.type === "products")?.products).toMatchObject([{ sku: "TC01", available: true }]);
+    const orders = events.filter(event => event.type === "order");
+    expect(orders).toHaveLength(1);
+    expect(orders[0].order).toMatchObject({ total: 32000, status: "PENDING_CONFIRMATION",
+      items: [{ name: "Trà đào", quantity: 1 }] });
+    expect(((await (await guest.get(chatURL)).json()) as ChatState).order?.id).toBe(orders[0].order.id);
+  } finally { await guest.dispose(); }
+});
+
+test("chốt đúng giỏ đã báo giá và yêu cầu báo lại khi phụ thu đổi", async ({ playwright }, info) => {
+  const baseURL = info.project.use.baseURL!;
+  const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  const seller = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  try {
+    expect((await seller.post("/api/auth/login", { data: owner })).status()).toBe(200);
+    const { products } = await (await guest.get("/api/shop/quan-ha/menu")).json() as { products: Product[] };
+    const tea = products.find(product => product.sku === "TS01")!;
+    const productUrl = `/api/products/${tea.id}`;
+    const question = "Cho 2 trà sữa trân châu. Một ly M ít ngọt, một ly L không đá thêm pudding. Báo tổng trước nhé.";
+    const quote = await chat(guest, question);
+    expect(quote.some(event => event.type === "order")).toBe(false);
+    expect(quote.filter(event => event.type === "text").map(event => event.text).join("")).toContain("82.000");
+    try {
+      const toppings = tea.toppings?.map(topping => topping.code === "pudding" ? { ...topping, extra: 8000 } : topping);
+      expect((await seller.patch(productUrl, { data: { ...tea, toppings } })).status()).toBe(200);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const rejected = await chat(guest, "Chốt đơn đó giúp mình.");
+        expect(rejected.some(event => event.type === "order")).toBe(false);
+        expect(rejected.filter(event => event.type === "text").map(event => event.text).join("")).toContain("hỏi giá mới");
+      }
+      expect(((await (await guest.get(chatURL)).json()) as ChatState).order).toBeNull();
+    } finally {
+      expect((await seller.patch(productUrl, { data: tea })).status()).toBe(200);
+    }
+    const confirmed = await chat(guest, "Chốt đơn đó giúp mình.");
+    expect(confirmed.find(event => event.type === "order")?.order).toMatchObject({
+      total: 82000, items: [{ unitPrice: 35000 }, { unitPrice: 47000, toppings: ["pudding"] }],
+    });
+  } finally { await Promise.all([guest.dispose(), seller.dispose()]); }
+});
+
 test("hiểu lời chọn ít ngọt theo câu hỏi trước rồi mới tạo đơn", async ({ playwright }, info) => {
   const baseURL = info.project.use.baseURL!;
   const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });

@@ -68,6 +68,16 @@ it("executes catalog, draft, and daily report tools against seeded PostgreSQL an
   const changed = await invoke("owner", "update_draft_order", { reference: order.code, expectedVersion: 1,
     items: [{ ...items[0], quantity: 3 }, items[1]] }) as { order: Order };
   expect(changed.order).toMatchObject({ id: order.id, version: 2, total: 140000 });
+  const quantityEdit = { reference: order.code, expectedVersion: 2, quantityChange: { lineNumber: 1, quantity: 4 } };
+  await expect(invoke("second", "update_draft_order", quantityEdit)).rejects.toMatchObject({ status: 404 });
+  await expect(invoke("owner", "update_draft_order", { ...quantityEdit, expectedVersion: 1 })).rejects.toMatchObject({ status: 409 });
+  await expect(invoke("owner", "update_draft_order", { ...quantityEdit, promotionCode: null })).rejects.toMatchObject({ status: 422 });
+  await expect(invoke("owner", "update_draft_order", { ...quantityEdit, quantityChange: { lineNumber: 3, quantity: 4 } })).rejects.toMatchObject({ status: 422 });
+  await expect(invoke("owner", "update_draft_order", { ...quantityEdit, quantityChange: { lineNumber: 1, quantity: 50 } })).rejects.toMatchObject({ status: 422 });
+  expect(await invoke("owner", "update_draft_order", quantityEdit)).toMatchObject({
+    order: { id: order.id, version: 3, total: 175000, promotionCode: "DEMO10", discount: 10000,
+      items: [{ ...changed.order.items[0], quantity: 4, total: 140000 }, changed.order.items[1]] },
+  });
   expect(await invoke("owner", "get_sales_summary", {})).toMatchObject({ count: expect.any(Number), revenue: expect.any(Number) });
   await expect(invoke("first", "get_sales_summary", {})).rejects.toThrow("Tool is not allowed");
 });
@@ -216,4 +226,54 @@ it("rechecks the targeted promotion before approving a seller draft", async () =
   await expect(confirmDraft(owner, order.id, order.version, nonce.approval_nonce)).rejects.toMatchObject({ status: 409 });
   await savePromotion(store.id, offer);
   await expect(confirmDraft(owner, order.id, order.version, nonce.approval_nonce)).resolves.toMatchObject({ status: "PAYMENT_PENDING", total: 27000 });
+});
+
+it("holds approval when a topping sells out and preserves the per-cup snapshot when approved", async () => {
+  const { db } = await import("../../src/server/db");
+  const { products, users } = await import("../../src/server/schema");
+  const { confirmDraft, issueApprovalNonce } = await import("../../src/server/payment/approval");
+  const [owner] = await db.select().from(users).where(eq(users.email, "owner@quanha.local"));
+  const [tea] = await db.select().from(products).where(eq(products.sku, "TS01"));
+  expect(await invoke("second", "get_product_options", { productId: tea.id })).toMatchObject({
+    includedToppings: ["Trân châu đen"],
+    toppings: expect.arrayContaining([{ code: "pudding", label: "Pudding", extra: 7000, kcal: 45, available: true }]),
+  });
+  const combos = await invoke("second", "recommend_combos", { budget: 42000, drinks: 1, snacks: 0, drinkToppings: ["pudding"] });
+  expect(combos).toMatchObject({ combos: [{ total: 42000, items: [{ toppings: ["pudding"] }] }] });
+  const items = [{ productId: tea.id, quantity: 1, options: { size: "m", sugar: "less" } },
+    { productId: tea.id, quantity: 1, options: { size: "l", ice: "none" }, toppings: ["pudding"] }];
+  const { order } = await invoke("second", "create_draft_order", { items }) as { order: Order };
+  const nonce = await issueApprovalNonce(owner, order.id, order.version);
+  process.env.PAYMENT_MODE = "mock";
+  process.env.PAYMENT_WEBHOOK_SECRET = "isolated-autosell-agent-topping-integration";
+  try {
+    await db.update(products).set({ toppings: tea.toppings.map(topping =>
+      topping.code === "pudding" ? { ...topping, available: false } : topping) }).where(eq(products.id, tea.id));
+    await expect(confirmDraft(owner, order.id, order.version, nonce.approval_nonce)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Pudding") });
+  } finally {
+    await db.update(products).set({ toppings: tea.toppings }).where(eq(products.id, tea.id));
+  }
+  const approved = await confirmDraft(owner, order.id, order.version, nonce.approval_nonce);
+  expect(approved).toMatchObject({ status: "PAYMENT_PENDING", total: 82000, items: [
+    { unitPrice: 35000 },
+    { unitPrice: 47000, toppingDetails: [{ code: "pudding", label: "Pudding", extra: 7000 }] },
+  ] });
+  expect(approved.items[0].toppingDetails).toBeUndefined();
+});
+
+it("filters by calories after topping and separates incomplete nutrition from pricing", async () => {
+  const filters = { category: "Trà trái cây", options: { sugar: "less" }, toppings: ["thach-dua"], maxPrice: 39999, maxKcal: 149 };
+  const request = { filters, inStock: true };
+  const result = await invoke("second", "search_products", request) as { products: { id: string }[] };
+  expect(result).toMatchObject({ products: [{ sku: "TC01", price: 37000, estimate: { kcal: 145, source: "demo" } }] });
+  expect(await invoke("second", "search_products", { ...request, filters: { ...filters, maxKcal: 144 } })).toMatchObject({ products: [] });
+  const options = await invoke("second", "get_product_options", { productId: result.products[0].id });
+  expect(options).toMatchObject({ defaultNutrition: { kcal: 135, source: "demo" } });
+  const meal = [{ productId: result.products[0].id, quantity: 1, options: { sugar: "less" }, toppings: ["thach-dua"] }];
+  expect(await invoke("second", "calculate_cart", { items: meal })).toMatchObject({
+    total: 37000, nutrition: { total: { kcal: 145, source: "demo" } },
+  });
+  const { products } = await invoke("second", "search_products", { query: "trà sữa ô long" }) as { products: { id: string }[] };
+  const partial = await invoke("second", "calculate_cart", { items: [...meal, { productId: products[0].id, quantity: 1, options: {} }] });
+  expect(partial).toMatchObject({ total: 75000, nutrition: { lines: [{ kcal: 145, source: "demo" }, undefined], total: undefined } });
 });

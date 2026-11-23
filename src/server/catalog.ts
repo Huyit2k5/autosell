@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { z } from "zod";
-import type { Product, StoreSettingsData } from "../lib/domain";
+import { defaultChoice, type Product, type StoreSettingsData } from "../lib/domain";
 import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
 import { inventory, inventoryMovements, optionGroups, productOptions, products, stores } from "./schema";
@@ -30,7 +30,8 @@ export async function catalog(storeId: string, config: { includeHidden?: boolean
   const groupsByProduct = new Map<string, Map<string, Product["groups"][number]>>();
   for (const { group, choice } of choices) {
     const groups = groupsByProduct.get(group.productId) ?? new Map();
-    const current = groups.get(group.id) ?? { code: group.code as Product["groups"][number]["code"], choices: [] };
+    const current = groups.get(group.id) ?? { code: group.code as Product["groups"][number]["code"],
+      defaultChoice: group.defaultChoice ?? undefined, choices: [] };
     current.choices.push({ code: choice.code, label: choice.label, extra: choice.extra });
     groups.set(group.id, current);
     groupsByProduct.set(group.productId, groups);
@@ -44,7 +45,7 @@ export async function catalog(storeId: string, config: { includeHidden?: boolean
 export async function replaceGroups(tx: Transaction, productId: string, groups: Product["groups"]) {
   await tx.delete(optionGroups).where(eq(optionGroups.productId, productId));
   for (const group of groups) {
-    const [{ id }] = await tx.insert(optionGroups).values({ productId, code: group.code }).returning({ id: optionGroups.id });
+    const [{ id }] = await tx.insert(optionGroups).values({ productId, code: group.code, defaultChoice: defaultChoice(group).code }).returning({ id: optionGroups.id });
     await tx.insert(productOptions).values(group.choices.map((choice, position) => ({ ...choice, groupId: id, position })));
   }
 }
@@ -65,6 +66,17 @@ export async function saveProduct(storeId: string, input: z.infer<typeof product
     if ((error as { cause?: { code?: string } }).cause?.code === "23505") throw new AppError(409, "Mã SKU đã tồn tại.");
     throw error;
   }
+}
+
+export async function setToppingAvailability(storeId: string, id: string, code: string, available: boolean) {
+  return db.transaction(async tx => {
+    const scope = and(eq(products.id, id), eq(products.storeId, storeId));
+    const [item] = await tx.select({ toppings: products.toppings }).from(products).where(scope).for("update");
+    if (!item?.toppings.some(topping => topping.code === code)) throw new AppError(404, "Không tìm thấy topping của món.");
+    const toppings = item.toppings.map(topping => topping.code === code ? { ...topping, available } : topping);
+    await tx.update(products).set({ toppings }).where(scope);
+    return { available };
+  });
 }
 
 export async function adjustStock(storeId: string, actorId: string, id: string, delta: number, reason: string, requestKey: string) {

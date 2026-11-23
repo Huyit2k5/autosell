@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct, type ChatState } from "@/lib/chat";
 import { api, errorMessage } from "@/lib/client";
 import { money, type Order } from "@/lib/domain";
+import { nutritionLabel } from "@/lib/nutrition";
 import { Lines, Status } from "./common";
 import { saveLastOrder } from "./cart-store";
 
@@ -181,7 +182,8 @@ export function AgentChat({ endpoint, seller = false, visible = true }: { endpoi
         </p>)}
         {visibleReply && <p className="chat-message">{visibleReply}</p>}
         {products.length > 0 && <ul className="chat-products" aria-label="Món tìm được">{products.map(item => <li key={item.id}>
-          <span>{item.name}</span><strong>{item.available ? money(item.price) : "Hết hàng"}</strong>
+          <span>{item.name}{item.estimate && <small className="nutrition-note">{nutritionLabel(item.estimate)}</small>}</span>
+          <strong>{item.available ? money(item.price) : "Hết hàng"}</strong>
         </li>)}</ul>}
         {state.order && <ChatOrder order={state.order} shop={!seller} />}
       </div>

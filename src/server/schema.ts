@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
-import type { Options } from "../lib/domain";
+import { MAX_TOPPINGS, type Options, type ProductNutrition, type Topping, type ToppingPrice } from "../lib/domain";
+import type { DraftQuote } from "./drafts";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 export const role = pgEnum("seller_role", ["OWNER", "STAFF"]);
@@ -61,6 +62,12 @@ export const products = pgTable("products", {
   image: text().default("").notNull(),
   price: integer().notNull(),
   active: boolean().default(true).notNull(),
+  flavor: text().default("").notNull(),
+  ingredients: text().default("").notNull(),
+  nutrition: jsonb().$type<ProductNutrition>(),
+  includedToppings: jsonb("included_toppings").$type<string[]>().default([]).notNull(),
+  toppings: jsonb().$type<Topping[]>().default([]).notNull(),
+  maxToppings: integer("max_toppings").default(MAX_TOPPINGS).notNull(),
 }, t => [unique().on(t.storeId, t.sku), check("product_price_nonnegative", sql`${t.price} >= 0`)]);
 export const inventory = pgTable("inventory", {
   productId: uuid("product_id").primaryKey().references(() => products.id),
@@ -70,6 +77,7 @@ export const optionGroups = pgTable("product_option_groups", {
   id: uuid().defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id),
   code: text().notNull(),
+  defaultChoice: text("default_choice"),
 }, t => [unique().on(t.productId, t.code)]);
 export const productOptions = pgTable("product_options", {
   id: uuid().defaultRandom().primaryKey(),
@@ -86,6 +94,7 @@ export const conversations = pgTable("conversations", {
   guestHash: text("guest_hash").references(() => guestSessions.hash),
   sellerId: uuid("seller_id").references(() => users.id),
   focusOrderId: uuid("focus_order_id").references((): AnyPgColumn => orders.id, { onDelete: "set null" }),
+  pendingQuote: jsonb("pending_quote").$type<DraftQuote>(),
   createdAt: created(),
 }, t => [
   unique().on(t.storeId, t.guestHash), unique().on(t.storeId, t.sellerId),
@@ -177,6 +186,7 @@ export const orderItems = pgTable("order_items", {
   name: text().notNull(),
   quantity: integer().notNull(),
   options: jsonb().$type<Options>().notNull(),
+  toppingDetails: jsonb("topping_details").$type<ToppingPrice[]>().default([]).notNull(),
   labels: jsonb().$type<string[]>().notNull(),
   unitPrice: integer("unit_price").notNull(),
   total: integer().notNull(),

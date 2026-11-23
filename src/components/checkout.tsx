@@ -4,13 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Banknote, MapPin, Pencil, Trash2 } from "lucide-react";
 import { ApiError, api, errorMessage } from "@/lib/client";
-import { cartKey, money, SHOP_PATH, STORE_SLUG, type Order, type OrderLine, type Product, type Store } from "@/lib/domain";
+import { cartKey, defaultChoice, money, SHOP_PATH, STORE_SLUG, type Order, type OrderLine, type Product, type Store } from "@/lib/domain";
+import { nutritionLabel, type NutritionEstimate } from "@/lib/nutrition";
 import { saveLastOrder, setCart, useCart } from "./cart-store";
 import { Empty } from "./common";
 import { DrinkImage, DrinkOptions } from "./menu";
 import { ShopHeader } from "./shop-shell";
 
-type Quote = { accepting: boolean; total: number; quote: string; items: OrderLine[] };
+type Quote = { accepting: boolean; total: number; quote: string; items: OrderLine[];
+  nutrition?: { lines: (NutritionEstimate | null)[]; total?: NutritionEstimate } };
 const cartEndpoint = `/api/shop/${STORE_SLUG}`;
 
 export function Checkout({ store, products }: { store: Store; products: Product[] }) {
@@ -84,10 +86,15 @@ export function Checkout({ store, products }: { store: Store; products: Product[
           {cart.map((item, index) => {
             const product = products.find(row => row.id === item.productId);
             const price = quote?.items[index];
-            const labels = price?.labels ?? product?.groups.map(group => group.choices.find(choice => choice.code === item.options[group.code])?.label ?? "").filter(Boolean);
+            const nutrition = quote?.nutrition?.lines[index];
+            const labels = price?.labels ?? [
+              ...product?.groups.map(group => (group.choices.find(choice => choice.code === item.options[group.code]) ?? defaultChoice(group)).label) ?? [],
+              ...(item.toppings ?? []).map(code => `Thêm ${product?.toppings?.find(topping => topping.code === code)?.label ?? code}`),
+            ];
             return <div className={`cart-line${lineError === item.productId ? " invalid-line" : ""}`} key={`${cartKey(item)}-${index}`}>
               {product && <DrinkImage product={product} small />}
-              <div className="line-description"><strong>{item.quantity} × {product?.name || "Món không còn trong menu"}</strong><small>{labels?.join(" · ")}</small></div>
+              <div className="line-description"><strong>{item.quantity} × {product?.name || "Món không còn trong menu"}</strong>
+                <small>{labels.join(" · ")}</small>{nutrition && <small>Mỗi phần {nutritionLabel(nutrition)}</small>}</div>
               <strong>{price && money(price.total)}</strong>
               <div className="line-actions">
                 {product && product.stock > 0 && <button type="button" className="icon-button" aria-label={`Sửa ${product.name}`} onClick={() => setEditing(index)}><Pencil size={16} /></button>}
@@ -102,6 +109,7 @@ export function Checkout({ store, products }: { store: Store; products: Product[
           <label>Ghi chú <small>(không bắt buộc)</small><textarea rows={2} maxLength={200} value={note} onChange={event => setNote(event.target.value)} placeholder="Ghi chú cho quán" /></label>
           <div className="cash-note"><Banknote size={21} /> Thanh toán tiền mặt khi nhận đồ</div>
           <div className="total-row"><strong>Tổng tiền</strong><strong>{quote ? money(quote.total) : "—"}</strong></div>
+          {quote?.nutrition?.total && <p className="nutrition-note">Cả giỏ {nutritionLabel(quote.nutrition.total)}</p>}
           {problem && <div className="alert" role="alert">{problem}</div>}
           {(!quote || !quote.accepting) && <button type="button" className="button secondary block" onClick={() => setCheck(value => value + 1)}>Kiểm tra lại</button>}
           <button className="button block" type="submit" disabled={!quote?.accepting || busy}>{busy ? "Đang gửi…" : "Gửi đơn cho quán"}</button>

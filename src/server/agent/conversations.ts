@@ -2,7 +2,7 @@ import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { ChatAction, ChatState } from "../../lib/chat";
 import { localDate } from "../../lib/domain";
 import { db } from "../db";
-import { latestChatOrder, type ChatActor } from "../drafts";
+import { latestChatOrder, type ChatActor, type DraftQuote } from "../drafts";
 import { AppError } from "../errors";
 import { agentActions, agentRuns, conversations, messages } from "../schema";
 
@@ -64,19 +64,26 @@ export async function startRun(actor: ChatActor, conversationId: string, request
       .from(agentRuns).where(gte(agentRuns.createdAt, dayStart));
     const reservation = Math.min(24000, dailyBudget - usage.total);
     if (reservation < 3000) throw new AppError(429, "Trợ lý đã đạt hạn mức sử dụng hôm nay.");
+    const [conversation] = await tx.select({ pendingQuote: conversations.pendingQuote }).from(conversations)
+      .where(and(scope(actor), eq(conversations.id, conversationId)));
+    if (!conversation) throw new AppError(404, "Không tìm thấy hội thoại.");
+    const { pendingQuote } = conversation;
+    if (pendingQuote) await tx.update(conversations).set({ pendingQuote: null }).where(eq(conversations.id, conversationId));
     const [run] = await tx.insert(agentRuns).values({ conversationId, requestId, model, actorKind: actor.kind,
       reservedTokens: reservation,
     }).returning({ id: agentRuns.id, createdAt: agentRuns.createdAt });
     await tx.insert(messages).values({ conversationId, role: "USER", content: message });
-    return { ...run, reservation };
+    return { ...run, reservation, pendingQuote };
   });
 }
 
 export async function finishRun(id: string, conversationId: string, text: string, usage: { input: number; output: number },
-  state: "OK" | "ERROR" | "ABORTED", elapsedMs: number) {
+  state: "OK" | "ERROR" | "ABORTED", elapsedMs: number, pendingQuote?: DraftQuote) {
   await db.transaction(async tx => {
     const [closed] = await tx.update(agentRuns).set({ state, tokensIn: usage.input, tokensOut: usage.output,
       reservedTokens: 0, elapsedMs }).where(and(eq(agentRuns.id, id), eq(agentRuns.state, "RUNNING"))).returning({ id: agentRuns.id });
-    if (closed && text.trim()) await tx.insert(messages).values({ conversationId, role: "ASSISTANT", content: text.slice(0, 5000) });
+    if (!closed) return;
+    if (text.trim()) await tx.insert(messages).values({ conversationId, role: "ASSISTANT", content: text.slice(0, 5000) });
+    if (pendingQuote) await tx.update(conversations).set({ pendingQuote }).where(eq(conversations.id, conversationId));
   });
 }

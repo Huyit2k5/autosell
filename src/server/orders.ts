@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { z } from "zod";
-import type { CartItem, Order, OrderLine, OrderStatus } from "../lib/domain";
+import { cartItemFromOrder, type CartItem, type Order, type OrderLine, type OrderStatus } from "../lib/domain";
+import { estimateCartNutrition } from "../lib/nutrition";
 import { tokenHash } from "./auth";
 import { catalog, publicStore, storeBySlug } from "./catalog";
 import { customerForOrder, guestCustomer, storeCustomer } from "./customers";
 import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
-import { priceCart, promotionAmount, quantities } from "./pricing";
+import { configureToppings, priceCart, promotionAmount, quantities } from "./pricing";
 import { guestSessions, inventory, inventoryMovements, orderEvents, orderItems, orders, payments, products, promotions, stores } from "./schema";
 import type { checkout, promotionSettings, transition } from "./validation";
 
@@ -33,7 +34,9 @@ export async function priceStoreCart(store: typeof stores.$inferSelect, items: C
     const query = source.select().from(promotions).where(and(promotionScope(store.id, customerId), eq(promotions.code, code)));
     [promotion] = await (lockPromotion ? query.for("share") : query);
   }
-  return priceCart(items, await catalog(store.id, { ids: [...quantities(items).keys()] }, source), store.accepting, code ? { code, promotion } : undefined);
+  const menu = await catalog(store.id, { ids: [...quantities(items).keys()] }, source);
+  const quote = priceCart(items, menu, store.accepting, code ? { code, promotion } : undefined);
+  return { ...quote, nutrition: estimateCartNutrition(quote.items, menu) };
 }
 
 export async function quoteCart(slug: string, items: CartItem[], promotionCode?: string, customer?: PromotionCustomer) {
@@ -71,14 +74,18 @@ export function packOrder(row: typeof orders.$inferSelect, items: OrderLine[]): 
   return { id, code, customerName, note, status, total, version, reason, createdAt: createdAt.toISOString(), items, source, subtotal, discount, promotionCode };
 }
 
+export async function saveOrderLines(tx: Transaction, orderId: string, lines: OrderLine[]) {
+  await tx.insert(orderItems).values(lines.map(({ toppings: _, ...line }, position) => ({ ...line, orderId, position })));
+}
+
 export async function hydrateOrders(rows: (typeof orders.$inferSelect)[], source: Database = db) {
   if (!rows.length) return [];
   const items = await source.select().from(orderItems).where(inArray(orderItems.orderId, rows.map(row => row.id)))
     .orderBy(asc(orderItems.position));
   const grouped = new Map<string, OrderLine[]>();
-  for (const { id: _, orderId, position: __, ...item } of items) {
+  for (const { id: _, orderId, position: __, toppingDetails, ...item } of items) {
     const group = grouped.get(orderId) ?? [];
-    group.push(item);
+    group.push(toppingDetails.length ? { ...item, ...cartItemFromOrder({ ...item, toppingDetails }), toppingDetails } : item);
     grouped.set(orderId, group);
   }
   const chatIds = rows.filter(row => row.source !== "MENU").map(row => row.id);
@@ -117,7 +124,7 @@ export async function placeOrder(slug: string, guestHash: string, input: z.infer
       ...customer,
       note: input.note, total: quote.total, subtotal: quote.subtotal, discount: quote.discount, promotionCode: quote.promotionCode,
     }).returning();
-    await tx.insert(orderItems).values(quote.items.map((item, position) => ({ ...item, orderId: row.id, position })));
+    await saveOrderLines(tx, row.id, quote.items);
     await tx.insert(orderEvents).values({ orderId: row.id, status: row.status, version: row.version });
     return packOrder(row, quote.items);
   });
@@ -199,6 +206,14 @@ export async function moveStock(tx: Transaction, storeId: string, actorId: strin
     const saleItems = await lockCartProducts(tx, storeId, [...counts.keys()]);
     const hidden = saleItems.find(item => !item.active);
     if (hidden) throw new AppError(409, `${hidden.name} đã ngừng bán. Bạn có thể từ chối đơn và báo lý do.`);
+    const productsById = new Map(saleItems.map(product => [product.id, product]));
+    for (const item of items) {
+      if (!item.toppingDetails.length) continue;
+      const product = productsById.get(item.productId);
+      if (!product || configureToppings(product, cartItemFromOrder(item).toppings).error) {
+        throw new AppError(409, `Topping của ${item.name} không còn khả dụng. Vui lòng kiểm tra lại đơn.`);
+      }
+    }
   }
   const stocks = await tx.select().from(inventory).where(inArray(inventory.productId, [...counts.keys()]))
     .orderBy(asc(inventory.productId)).for("update");

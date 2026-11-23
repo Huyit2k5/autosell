@@ -1,4 +1,5 @@
 import type { Order } from "./domain";
+import type { NutritionEstimate } from "./nutrition";
 
 export const CHAT_TOOL_LABELS: Readonly<Record<string, string>> = {
   search_products: "Tra món", get_product_options: "Kiểm tra tùy chọn", get_product_stock: "Kiểm tra món còn bán",
@@ -9,7 +10,7 @@ export const CHAT_TOOL_LABELS: Readonly<Record<string, string>> = {
   unknown_tool: "Yêu cầu công cụ ngoài phạm vi",
 };
 
-export type ChatProduct = { id: string; sku: string; name: string; price: number; available: boolean };
+export type ChatProduct = { id: string; sku: string; name: string; price: number; available: boolean; estimate?: NutritionEstimate };
 export type ChatMessage = { id: string; role: "USER" | "ASSISTANT"; content: string };
 export type ChatAction = { id: string; name: string; status: "RUNNING" | "OK" | "REJECTED" | "ERROR"; elapsedMs?: number };
 export type ChatState = { conversationId: string | null; messages: ChatMessage[]; order: Order | null; actions?: ChatAction[] };

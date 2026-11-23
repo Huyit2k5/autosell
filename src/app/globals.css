@@ -81,6 +81,11 @@ small { font-size: .8rem; }
 .search > svg { flex: none; }
 .search:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
 .search input { border: none; padding-left: 0; background: transparent; outline: 0; }
+.menu-filters { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.menu-filters .search { min-width: 0; }
+.menu-filters .calorie-filter { width: 128px; flex: 0 0 128px; }
+.nutrition-note { display: block; color: var(--muted); font-size: .82rem; margin: 5px 0; }
+.nutrition-grid { margin-top: 8px; }
 .category-row { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 21px; }
 .category-row button { display: inline-flex; align-items: center; gap: 7px; min-height: 39px; font-size: .87rem; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; background: #fff; padding: 7px 14px; }
 .category-row button:hover { border-color: var(--teal); }
@@ -125,6 +130,8 @@ small { font-size: .8rem; }
 .choices input { width: 1px; height: 1px; opacity: 0; position: absolute; }
 .choices label:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
 .choices small { color: var(--muted); }
+.choices label:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.drink-included { margin: 0 0 14px; color: var(--muted); font-size: .88rem; }
 .dialog-actions { display: flex; gap: 11px; margin-top: 20px; }
 .dialog-actions .button { flex: 1; }
 .stepper { display: flex; align-items: center; gap: 6px; border: 1px solid var(--input); border-radius: 11px; padding: 0 4px; }
@@ -242,6 +249,10 @@ td small { display: block; color: var(--muted); }
 .editor-group { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
 .editor-group legend { padding-inline: 4px; font-weight: 700; font-size: .91rem; }
 .editor-group > .text-link { margin-top: 8px; font-size: .87rem; }
+.topping-edit { margin-top: 10px; padding-top: 7px; border-top: 1px solid var(--line); }
+.topping-status { margin-top: 7px; font-size: .87rem; }
+.topping-status summary { color: var(--teal); cursor: pointer; }
+.topping-status .check-label { margin-top: 5px; }
 .option-edit { margin-top: 9px; display: grid; grid-template-columns: 1fr 1.3fr 1fr auto; gap: 7px; align-items: end; }
 .settings-panel { max-width: 620px; }
 .setting-state p { color: var(--muted); margin-top: 6px; font-size: .89rem; }
@@ -311,6 +322,7 @@ td small { display: block; color: var(--muted); }
   .pickup-strip { display: grid; grid-template-columns: 1fr; }
   .menu-heading { align-items: stretch; flex-direction: column; gap: 11px; margin-bottom: 13px; }
   .search { width: 100%; }
+  .menu-filters .calorie-filter { width: 112px; flex-basis: 112px; }
   .cart-line { gap: 7px; flex-wrap: wrap; }
   .cart-line .small-image { width: 39px; height: 39px; }
   .line-description { flex-basis: 42%; }

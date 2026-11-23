@@ -5,7 +5,7 @@ import { localDate, STORE_NAME } from "@/lib/domain";
 import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, seller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
 import { conversationActions, getChatState } from "@/server/agent/conversations";
 import { openChat } from "@/server/agent/runner";
-import { adjustStock, catalog, publicStore, saveProduct, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
+import { adjustStock, catalog, publicStore, saveProduct, setToppingAvailability, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
 import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
@@ -177,6 +177,11 @@ async function route(request: NextRequest, { params }: Context) {
       }
     }
     if (area === "products" && !subId) {
+      if (id && operation === "topping-availability" && method === "PATCH") {
+        const user = await requireSeller(request);
+        const { code, available } = verify.toppingAvailability.parse(await body(request));
+        return respond(await setToppingAvailability(user.storeId, verify.uuid.parse(id), code, available));
+      }
       const user = await requireSeller(request, method !== "GET");
       if (!id && method === "GET") return respond(await catalog(user.storeId, { includeHidden: true }));
       if (!id && method === "POST") return respond(await saveProduct(user.storeId, verify.productInput.parse(await body(request))), 201);

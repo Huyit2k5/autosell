@@ -1,32 +1,45 @@
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
-import { CATEGORIES, localDate } from "../../lib/domain";
+import { cartItemFromOrder, CATEGORIES, localDate, MAX_TOPPINGS, normalize } from "../../lib/domain";
+import { estimateNutrition, type NutritionEstimate } from "../../lib/nutrition";
 import { searchProducts } from "../../lib/product-search";
 import { catalog, storeFaq } from "../catalog";
 import { getCustomer } from "../customers";
-import { latestChatOrder, saveDraft, type ChatActor } from "../drafts";
+import { latestChatOrder, saveDraft, type ChatActor, type DraftQuote } from "../drafts";
 import { AppError } from "../errors";
 import { applicablePromotions, getOrder, quoteCart, salesReport, type PromotionCustomer } from "../orders";
-import { configureProduct } from "../pricing";
+import { configureProduct, configureToppings } from "../pricing";
 import { recommendCombos } from "../recommendations";
-import { cart, customerName, day, faqTopic, options, promotionCode, uuid } from "../validation";
+import { cart, customerName, day, faqTopic, options, promotionCode, toppingCodes, uuid } from "../validation";
 import { allowedTools, type AgentTool } from "./policies";
 
 const reference = z.union([uuid, z.string().regex(/^QH-[0-9A-F]{10}$/)]);
 const productId = z.strictObject({ productId: uuid });
+const lineNumber = z.number().int().min(1).max(30).describe("Vị trí dòng trong items của đơn vừa đọc, đếm từ 1");
+const quantityChange = z.strictObject({
+  lineNumber,
+  quantity: z.number().int().min(1).max(50).describe("Số lượng cuối cùng của dòng sau khi chỉnh"),
+});
+const toppingChange = z.strictObject({ lineNumber, toppings: toppingCodes.describe("Danh sách topping gọi thêm sau khi sửa, gồm phần cần giữ. [] bỏ hết topping gọi thêm.") });
 const unitPrice = z.number().int().min(0).max(100000000);
 const productFilters = z.strictObject({ category: z.enum(CATEGORIES).optional(), minPrice: unitPrice.optional(),
-  maxPrice: unitPrice.optional(), options: options.optional() })
+  maxPrice: unitPrice.optional(), maxKcal: z.number().int().min(0).max(20000).optional().describe("Giới hạn kcal mỗi phần đã gồm topping, tính cả giá trị bằng ngưỡng."),
+  options: options.optional(), toppings: toppingCodes.optional() })
   .refine(({ minPrice, maxPrice }) => minPrice === undefined || maxPrice === undefined || minPrice <= maxPrice,
     "Giá thấp nhất phải nhỏ hơn hoặc bằng giá cao nhất.");
 
 export type ToolObserver = (name: AgentTool, callId: string, input: unknown, run: () => Promise<unknown>) => Promise<unknown>;
+export type MenuNutritionSearch = { maxKcal: number; maxPrice?: number; topping?: { label: string; compare: boolean } };
+export type NutritionComparison = { label: string; price: number; estimate: NutritionEstimate; withinLimits: boolean };
 
-export function createTools(actor: ChatActor, conversationId: string, requestId: string, observe: ToolObserver) {
+export function createTools(actor: ChatActor, conversationId: string, requestId: string, observe: ToolObserver,
+  captureQuote?: (quote?: DraftQuote) => void, nutritionSearch?: MenuNutritionSearch) {
   const selectedCustomer = uuid.optional().describe("ID khách đã được xác định qua get_customer");
   const guestDraft = z.strictObject({
-    items: cart, promotionCode: promotionCode.nullable().optional(),
-    customerName: customerName.optional(), note: z.string().trim().max(200).optional(),
+    items: cart.describe("Giỏ đầy đủ. Tách mỗi cấu hình thành một dòng. Dùng options cho size, đường và đá, toppings cho mã phần gọi thêm trên mỗi ly. Backend điền mặc định cho phần còn thiếu."),
+    promotionCode: promotionCode.nullable().optional(),
+    customerName: customerName.optional().describe("Tên nhận đồ nếu người dùng đã cung cấp"),
+    note: z.string().trim().max(200).optional(),
   });
   const draftInput = actor.kind === "SELLER"
     ? guestDraft.extend({ customerId: selectedCustomer })
@@ -47,28 +60,57 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
     return match;
   }
   const tools = {
-    search_products: define("search_products", "Tìm món theo tên, SKU hoặc từ viết tắt. Bỏ query để duyệt theo bộ lọc. Có thể lọc nhóm món, khoảng giá VND cho một phần và mã tùy chọn (size m/l, sugar và ice normal/less/none). Giá gồm phụ thu tùy chọn. Dùng inStock=true để chỉ lấy món còn hàng. Nếu ambiguous=true, hỏi lại.",
+    search_products: define("search_products", "Tìm theo tên, SKU hoặc từ viết tắt. Bỏ query khi lọc nhóm món, giá VND, kcal, tùy chọn hoặc topping. Giá và kcal mỗi phần gồm phụ thu được chọn. maxKcal chỉ giữ món có ước tính đủ dữ liệu. Dùng inStock=true để lọc còn hàng. Nếu ambiguous=true, hỏi lại.",
       z.strictObject({ query: z.string().trim().max(100).optional(), inStock: z.boolean().optional(),
         filters: productFilters.optional(), limit: z.number().int().min(1).max(10).optional() }),
       async ({ query = "", inStock, filters, limit }) => {
         const menu = await catalog(actor.storeId);
-        const { category, minPrice, maxPrice, options: requested } = filters ?? {};
-        const useConfiguredPrice = requested !== undefined || minPrice !== undefined || maxPrice !== undefined;
+        const { category, minPrice, options: requested } = filters ?? {};
+        const maxPrice = nutritionSearch?.maxPrice === undefined ? filters?.maxPrice : Math.min(nutritionSearch.maxPrice, filters?.maxPrice ?? Infinity);
+        const maxKcal = nutritionSearch ? Math.min(nutritionSearch.maxKcal, filters?.maxKcal ?? Infinity) : filters?.maxKcal;
+        const target = nutritionSearch?.topping;
+        const useConfiguredPrice = requested !== undefined || filters?.toppings !== undefined || minPrice !== undefined || maxPrice !== undefined || maxKcal !== undefined;
         const filtered = menu.flatMap(product => {
-          if (inStock && product.stock <= 0 || category && product.category !== category) return [];
+          if ((inStock || nutritionSearch) && product.stock <= 0 || category && product.category !== category) return [];
           const configuration = useConfiguredPrice ? configureProduct(product, requested ?? {}) : undefined;
           if (configuration?.error) return [];
-          const price = configuration?.unitPrice ?? product.price;
+          const targetTopping = target && product.toppings?.find(topping => normalize(topping.label) === target.label
+            || topping.code.replaceAll("-", " ") === target.label);
+          if (target && !target.compare && !targetTopping) return [];
+          const toppings = target ? !target.compare && targetTopping ? [targetTopping.code] : undefined : filters?.toppings;
+          const additions = configureToppings(product, toppings);
+          if (additions.error) return [];
+          const price = (configuration?.unitPrice ?? product.price) + additions.extra;
           if (price < (minPrice ?? 0) || price > (maxPrice ?? Infinity)) return [];
-          return [{ ...product, price, selectedOptions: configuration?.options, optionLabels: configuration?.labels }];
+          const estimate = estimateNutrition(product, configuration?.options, toppings);
+          if (maxKcal !== undefined && (!estimate || estimate.kcal > maxKcal)) return [];
+          let comparison: NutritionComparison | undefined;
+          if (target?.compare && targetTopping) {
+            const extraToppings = [targetTopping.code];
+            const extra = configureToppings(product, extraToppings);
+            const estimateWithTopping = estimateNutrition(product, configuration?.options, extraToppings);
+            if (!extra.error && estimateWithTopping) {
+              const priceWithTopping = price + extra.extra;
+              comparison = { label: targetTopping.label, price: priceWithTopping, estimate: estimateWithTopping,
+                withinLimits: estimateWithTopping.kcal <= (maxKcal ?? Infinity) && priceWithTopping <= (maxPrice ?? Infinity) };
+            }
+          }
+          return [{ ...product, price, estimate, selectedOptions: configuration?.options, optionLabels: configuration?.labels,
+            toppingLabels: toppings?.length ? additions.toppingDetails.map(item => item.label) : undefined, comparison }];
         });
         const matches = searchProducts(filtered, query, limit);
-        return { ambiguous: matches.ambiguous, products: matches.products.map(({ id, sku, name, price, stock, category, selectedOptions, optionLabels }) => ({
-          id, sku, name, price, category, selectedOptions, optionLabels, available: stock > 0, ...(actor.kind === "SELLER" ? { stock } : {}),
+        return { ambiguous: matches.ambiguous, products: matches.products.map(({ id, sku, name, price, stock, category, flavor, selectedOptions, optionLabels, toppingLabels, estimate, comparison }) => ({
+          id, sku, name, price, category, flavor: flavor || undefined, selectedOptions, optionLabels, toppingLabels, estimate, comparison,
+          available: stock > 0, ...(actor.kind === "SELLER" ? { stock } : {}),
         })) };
       }),
-    get_product_options: define("get_product_options", "Đọc mã và phụ thu của tùy chọn hợp lệ cho một món.", productId,
-      async ({ productId }) => { const { id, name, groups } = await product(productId); return { id, name, groups }; }),
+    get_product_options: define("get_product_options", "Đọc mặc định, mã tùy chọn, topping dùng được và thành phần đã xác minh của một món.", productId,
+      async ({ productId }) => {
+        const item = await product(productId);
+        const { id, name, groups, toppings, maxToppings, includedToppings, flavor, ingredients } = item;
+        return { id, name, groups, toppings: toppings ?? [], maxToppings: maxToppings ?? MAX_TOPPINGS, includedToppings: includedToppings ?? [],
+          flavor: flavor || undefined, ingredients: ingredients || undefined, defaultNutrition: estimateNutrition(item) };
+      }),
     get_product_stock: define("get_product_stock", "Kiểm tra món có đủ tồn cho số lượng yêu cầu; với khách chỉ trả có/không.",
       z.strictObject({ productId: uuid, quantity: z.number().int().min(1).max(50).optional() }),
       async ({ productId, quantity = 1 }) => {
@@ -77,23 +119,35 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
       }),
     get_applicable_promotions: define("get_applicable_promotions", "Liệt kê các mã phù hợp với giỏ hàng và khách đã xác định trong cửa hàng. Người bán có thể truyền customerId do get_customer trả về.",
       promotionInput, async ({ items, ...identity }) => applicablePromotions(actor.slug, items, pricingCustomer(identity))),
-    calculate_cart: define("calculate_cart", "Tính giá giỏ. Dùng mã đã xác minh và giữ cùng thông tin khách khi tính ưu đãi riêng.",
-      promotionInput.extend({ promotionCode: promotionCode.optional() }), async ({ items, promotionCode, ...identity }) => {
-        const { quote: _, ...result } = await quoteCart(actor.slug, items, promotionCode, pricingCustomer(identity));
+    calculate_cart: define("calculate_cart", "Tính giá và kcal theo giỏ, chỉ đọc. nutrition.lines là kcal mỗi phần theo thứ tự items, null là thiếu dữ liệu; nutrition.total là tổng giỏ nếu đủ. Mỗi dòng có productId đã tra, quantity, options và toppings gọi thêm. Tách cấu hình khác nhau.",
+      promotionInput.extend({ promotionCode: promotionCode.optional(), note: guestDraft.shape.note }),
+      async ({ items, promotionCode, note, ...identity }) => {
+        const { quote, ...result } = await quoteCart(actor.slug, items, promotionCode, pricingCustomer(identity));
+        captureQuote?.(result.accepting && !result.warnings.length ? { total: result.total,
+          cart: { items: result.items.map(cartItemFromOrder), ...identity, note, promotionCode, expectedQuote: quote } } : undefined);
         return result;
       }),
     get_store_faq: define("get_store_faq", "Đọc thông tin công khai đã cấu hình của quán về nhận tại quầy (PICKUP), giờ mở cửa (HOURS), giao hàng (DELIVERY), đổi trả (RETURNS), thanh toán (PAYMENT). Khi answer=null, báo quán chưa công bố chính sách.",
       z.strictObject({ topic: faqTopic }), ({ topic }) => storeFaq(actor.storeId, topic)),
-    recommend_combos: define("recommend_combos", "Tư vấn tối đa 3 combo còn hàng theo ngân sách VND và số lượng đồ uống, bánh. Giá chưa áp khuyến mãi. Mã tùy chọn đồ uống thường dùng: size m/l, sugar và ice normal/less/none. Chỉ đọc dữ liệu, không đặt món.",
+    recommend_combos: define("recommend_combos", "Tư vấn tối đa 3 combo còn hàng theo ngân sách VND và số đồ uống, bánh. drinkToppings áp dụng cho mọi ly nếu khách yêu cầu. Giá gồm phụ thu và chưa áp khuyến mãi. Chỉ đọc dữ liệu.",
       z.strictObject({ budget: z.number().int().min(1).max(100000000), drinks: z.number().int().min(0).max(10),
-        snacks: z.number().int().min(0).max(10), drinkOptions: options.optional() })
+        snacks: z.number().int().min(0).max(10), drinkOptions: options.optional(), drinkToppings: toppingCodes.optional() })
         .refine(input => input.drinks + input.snacks > 0, "Cần ít nhất một ly nước hoặc món ăn nhẹ."),
       input => recommendCombos(actor.storeId, input)),
-    create_draft_order: define("create_draft_order", "Tạo đơn chờ cửa hàng xác nhận khi người dùng đã yêu cầu đặt món và giỏ rõ ràng.",
+    create_draft_order: define("create_draft_order", "Ghi đơn nháp ngay khi có yêu cầu đặt rõ món và số lượng. Tự điền tùy chọn mặc định, kiểm tra tồn, kiểm mã và tính tổng. Đơn mới ở trạng thái chờ xác nhận.",
       draftInput, async input => ({ order: await saveDraft(actor, conversationId, requestId, input) })),
-    update_draft_order: define("update_draft_order", "Thay toàn bộ giỏ của đơn đang chờ xác nhận, có mã đơn và phiên bản vừa đọc. Bỏ mã giảm giá bằng null.",
-      draftInput.extend({ reference, expectedVersion: z.number().int().min(1) }),
-      async ({ reference, expectedVersion, ...input }) => ({ order: await saveDraft(actor, conversationId, requestId, input, { reference, expectedVersion }) })),
+    update_draft_order: define("update_draft_order", "Sửa đơn nháp theo mã và phiên bản từ get_order. Chọn quantityChange để đổi số lượng một dòng, toppingChange để đổi topping một dòng, hoặc items để sửa cả giỏ. Đổi một dòng giữ mọi lựa chọn khác. Khi gửi items, bỏ qua promotionCode để giữ mã hoặc dùng null để bỏ mã.",
+      draftInput.extend({ reference, expectedVersion: z.number().int().min(1), items: cart.optional(),
+        quantityChange: quantityChange.optional(), toppingChange: toppingChange.optional() }),
+      async ({ reference, expectedVersion, items, quantityChange, toppingChange, ...details }) => {
+        const target = { reference, expectedVersion };
+        const lineChange = quantityChange ?? toppingChange;
+        if (lineChange && !(quantityChange && toppingChange) && !items && !Object.keys(details).length) {
+          return { order: await saveDraft(actor, conversationId, requestId, { lineChange }, target) };
+        }
+        if (items && !lineChange) return { order: await saveDraft(actor, conversationId, requestId, { ...details, items }, target) };
+        throw new AppError(422, "Chọn một cách sửa dòng món hoặc gửi lại toàn bộ giỏ.");
+      }),
     get_order: define("get_order", "Đọc một đơn theo mã hoặc UUID. Bỏ mã để đọc đơn gần nhất của hội thoại này.",
       z.strictObject({ reference: reference.optional() }), async ({ reference }) => ({ order: reference ?
         await getOrder(actor.storeId, reference, actor.kind === "CUSTOMER" ? actor.guestHash : undefined,

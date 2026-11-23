@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { and, asc, eq } from "drizzle-orm";
+import { cartItemFromOrder } from "../../lib/domain";
 import { tokenHash } from "../auth";
 import { db } from "../db";
 import { AppError } from "../errors";
@@ -43,7 +45,7 @@ export async function confirmDraft(seller: SellerActor, orderId: string, version
     if (!store.accepting) throw new AppError(409, "Quán đang tạm dừng nhận đơn.");
     const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, order.id)).orderBy(asc(orderItems.position));
     if (!items.length) throw new AppError(409, "Đơn không có món để xác nhận.");
-    const cart = items.map(({ productId, quantity, options }) => ({ productId, quantity, options }));
+    const cart = items.map(cartItemFromOrder);
     await lockCartProducts(tx, store.id, [...quantities(cart).keys()]);
     const quote = await priceStoreCart(store, cart, { promotionCode: order.promotionCode, customerId: order.customerId, lockPromotion: true }, tx).catch(error => {
       if (error instanceof AppError && error.status === 422) throw new AppError(409, error.message);
@@ -51,7 +53,8 @@ export async function confirmDraft(seller: SellerActor, orderId: string, version
     });
     if (quote.warnings.length) throw new AppError(409, quote.warnings[0]);
     if (quote.total !== order.total || quote.subtotal !== order.subtotal || quote.discount !== order.discount || quote.items.some((item, index) =>
-      item.unitPrice !== items[index].unitPrice || item.name !== items[index].name || item.labels.join("\0") !== items[index].labels.join("\0")
+      item.unitPrice !== items[index].unitPrice || item.name !== items[index].name || item.labels.join("\0") !== items[index].labels.join("\0") ||
+      !isDeepStrictEqual(item.toppingDetails ?? [], items[index].toppingDetails)
     )) throw new AppError(409, "Giá hoặc tùy chọn đã đổi. Hãy cập nhật lại đơn nháp trước khi duyệt.");
 
     await moveStock(tx, store.id, seller.id, order.id, true);

@@ -13,6 +13,75 @@ async function signIn(page: Page, account: typeof owner) {
   await expect(page.getByRole("heading", { name: "Hộp đơn" })).toBeVisible();
 }
 
+test("lọc theo calo và cập nhật kcal theo mức đường, topping và giỏ", async ({ page }) => {
+  await page.goto("/shop/quan-ha");
+  const maxKcal = page.getByRole("spinbutton", { name: "Kcal tối đa mỗi phần mặc định" });
+  await maxKcal.fill("140");
+  await expect(page.getByRole("heading", { name: "Trà sữa trân châu", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Trà đào", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Chọn Trà đào", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(/135 kcal.*dữ liệu demo/)).toBeVisible();
+  await dialog.getByText("Ít ngọt", { exact: true }).click();
+  await expect(dialog.getByText(/115 kcal/)).toBeVisible();
+  await dialog.locator(".choices label").filter({ hasText: "Thạch dừa" }).click();
+  await expect(dialog.getByText(/145 kcal.*dữ liệu demo/)).toBeVisible();
+  await dialog.getByRole("button", { name: /Thêm vào giỏ.*37.000/ }).click();
+  await page.getByRole("button", { name: "Chọn Bánh flan", exact: true }).click();
+  await dialog.getByRole("button", { name: /Thêm vào giỏ.*20.000/ }).click();
+  await page.getByRole("link", { name: /Xem giỏ/ }).click();
+  await expect(page.locator(".total-row")).toContainText("57.000");
+  await expect(page.getByText(/Cả giỏ 280 kcal.*dữ liệu demo/)).toBeVisible();
+});
+
+test("topping chỉ xuất hiện trên đúng ly trong giỏ và phiếu pha chế", async ({ browser }, info) => {
+  const baseURL = info.project.use.baseURL;
+  const shopper = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const seller = await browser.newContext({ baseURL });
+  try {
+    const guest = await shopper.newPage();
+    await guest.goto("/shop/quan-ha");
+    const milkTea = guest.getByRole("button", { name: "Chọn Trà sữa trân châu", exact: true });
+    const dialog = guest.getByRole("dialog");
+    await milkTea.click();
+    await dialog.getByText("Ít ngọt", { exact: true }).click();
+    await dialog.getByRole("button", { name: /Thêm vào giỏ/ }).click();
+    await milkTea.click();
+    await dialog.getByText("Size L", { exact: false }).click();
+    await dialog.getByText("Không đá", { exact: true }).click();
+    await dialog.locator(".choices label").filter({ hasText: "Pudding" }).click();
+    await dialog.getByRole("button", { name: /Thêm vào giỏ.*47.000/ }).click();
+    await guest.getByRole("link", { name: /Xem giỏ/ }).click();
+    await expect(guest.locator(".cart-line")).toHaveCount(2);
+    await expect(guest.locator(".total-row")).toContainText("82.000");
+    await expect(guest.locator(".cart-line").filter({ hasText: "Size L" })).toContainText("Thêm Pudding");
+    await expect(guest.locator(".cart-line").filter({ hasText: "Size M" })).not.toContainText("Pudding");
+    const alias = `Khách topping ${Date.now()}`;
+    await guest.getByLabel("Tên nhận đồ").fill(alias);
+    await guest.getByRole("button", { name: "Gửi đơn cho quán" }).click();
+    await expect(guest).toHaveURL(/\/track\//);
+
+    const counter = await seller.newPage();
+    await signIn(counter, staff);
+    await counter.getByRole("button", { name: new RegExp(alias) }).click();
+    const lines = counter.locator(".queue-detail .order-lines li");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.filter({ hasText: "Size L" })).toContainText("Thêm Pudding");
+    await expect(lines.filter({ hasText: "Size M" })).not.toContainText("Pudding");
+    await counter.goto("/products");
+    const oolong = counter.getByRole("row", { name: /Trà sữa ô long/ });
+    await oolong.getByText("Topping", { exact: true }).click();
+    const pudding = oolong.getByRole("checkbox", { name: "Còn bán Pudding" });
+    await expect(pudding).not.toBeChecked();
+    await pudding.click();
+    await expect(pudding).toBeChecked();
+    await pudding.click();
+    await expect(pudding).not.toBeChecked();
+  } finally {
+    await Promise.all([shopper.close(), seller.close()]);
+  }
+});
+
 test("khách sửa giỏ trên điện thoại, nhân viên xử lý đơn và chủ quán đối soát", async ({ browser, playwright }, info) => {
   const baseURL = info.project.use.baseURL!;
   const shopper = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

@@ -5,6 +5,19 @@ export const CATEGORIES = ["Trà sữa", "Trà trái cây", "Cà phê", "Matcha"
 export const GROUP_LABELS = { size: "Size", sugar: "Mức đường", ice: "Mức đá" } as const;
 export type OptionGroup = keyof typeof GROUP_LABELS;
 export type Options = Partial<Record<OptionGroup, string>>;
+export const MAX_TOPPINGS = 3;
+export interface ToppingPrice {
+  code: string;
+  label: string;
+  extra: number;
+}
+export interface Topping extends ToppingPrice {
+  available: boolean;
+  kcal?: number;
+}
+export type NutritionSource = "recipe" | "demo";
+export type NutritionProfile = { size?: string; sugar?: string; kcal: number };
+export type ProductNutrition = { source: NutritionSource; iceUnchanged: boolean; profiles: NutritionProfile[] };
 export type Role = "OWNER" | "STAFF";
 export type OrderSource = "MENU" | "CUSTOMER_CHAT" | "SELLER_CHAT";
 
@@ -33,7 +46,13 @@ export interface Product {
   price: number;
   stock: number;
   active: boolean;
-  groups: { code: OptionGroup; choices: { code: string; label: string; extra: number }[] }[];
+  groups: { code: OptionGroup; defaultChoice?: string; choices: { code: string; label: string; extra: number }[] }[];
+  toppings?: Topping[];
+  maxToppings?: number;
+  includedToppings?: string[];
+  flavor?: string;
+  ingredients?: string;
+  nutrition?: ProductNutrition | null;
 }
 export interface Store {
   slug: string;
@@ -47,11 +66,13 @@ export interface CartItem {
   productId: string;
   quantity: number;
   options: Options;
+  toppings?: string[];
 }
 export interface OrderLine extends CartItem {
   name: string;
   unitPrice: number;
   labels: string[];
+  toppingDetails?: ToppingPrice[];
   total: number;
 }
 export interface Order {
@@ -82,7 +103,12 @@ const dateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_
 export const money = (value: number) => `${moneyFormatter.format(value)} ₫`;
 export const time = (value: string) => timeFormatter.format(new Date(value));
 export const localDate = () => dateFormatter.format(new Date());
+export const defaultChoice = (group: Product["groups"][number]) =>
+  group.choices.find(choice => choice.code === group.defaultChoice) ?? group.choices[0];
 export const cartKey = (item: CartItem) =>
-  JSON.stringify([item.productId, item.options.size, item.options.sugar, item.options.ice]);
+  JSON.stringify([item.productId, item.options.size, item.options.sugar, item.options.ice, [...(item.toppings ?? [])].sort()]);
+export function cartItemFromOrder({ productId, quantity, options, toppingDetails }: Pick<OrderLine, "productId" | "quantity" | "options" | "toppingDetails">): CartItem {
+  return { productId, quantity, options, ...(toppingDetails?.length ? { toppings: toppingDetails.map(topping => topping.code) } : {}) };
+}
 export const normalize = (value: string) =>
   value.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replaceAll("đ", "d");
