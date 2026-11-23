@@ -69,7 +69,9 @@ function ChatOrder({ order, shop }: { order: Order; shop: boolean }) {
   </section>;
 }
 
-export function AgentChat({ endpoint, seller = false, visible = true }: { endpoint: string; seller?: boolean; visible?: boolean }) {
+export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: string; sellerRole?: "STAFF" | "OWNER"; visible?: boolean }) {
+  const seller = sellerRole !== undefined;
+  const owner = sellerRole === "OWNER";
   const [state, setState] = useState(blank);
   const [draft, setDraft] = useState("");
   const [reply, setReply] = useState("");
@@ -173,7 +175,8 @@ export function AgentChat({ endpoint, seller = false, visible = true }: { endpoi
     <section className="panel chat-panel" aria-labelledby={seller ? "assistant-chat-title" : "shop-chat-title"}>
       <div className="chat-heading"><span className="brand-mark"><Bot size={20} /></span><div>
         <h2 id={seller ? "assistant-chat-title" : "shop-chat-title"}>{seller ? "Chat vận hành" : "Hỏi và đặt món"}</h2>
-        <p>{seller ? "Tra món, sửa đơn nháp và xem số liệu." : "Nhắn món bạn muốn. Quán sẽ duyệt đơn trước khi thanh toán."}</p>
+        <p>{seller ? owner ? "Tra món, sửa đơn nháp và xem doanh thu." : "Tra món, kiểm tra tồn kho và sửa đơn nháp."
+          : "Nhắn món bạn muốn. Quán sẽ duyệt đơn trước khi thanh toán."}</p>
       </div></div>
       <div ref={history} className="chat-history" role="log" aria-label="Hội thoại">
         {!state.messages.length && ready && <p className="chat-empty"><MessageCircle size={18} />{seller ? "Bạn muốn kiểm tra đơn nào?" : "Bạn muốn uống gì hôm nay?"}</p>}
@@ -191,7 +194,8 @@ export function AgentChat({ endpoint, seller = false, visible = true }: { endpoi
       {problem && <p className="alert chat-alert" role="alert">{problem}</p>}
       <form className="chat-form" onSubmit={send}>
         <label className="chat-input">Tin nhắn<textarea rows={2} value={draft} maxLength={1600} enterKeyHint="send"
-          placeholder={seller ? "Ví dụ: Doanh thu hôm nay?" : "Ví dụ: 2 trà sữa trân châu ít ngọt"}
+          placeholder={seller ? owner ? "Ví dụ: Doanh thu hôm nay?" : "Ví dụ: Trà đào còn bao nhiêu ly?"
+            : "Ví dụ: 2 trà sữa trân châu ít ngọt"}
           onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;

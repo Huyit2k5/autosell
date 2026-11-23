@@ -24,6 +24,7 @@ test("the seller can resolve a duplicate name and ask for a sales date range", a
     data: { email: "owner@quanha.local", password: "QuanHa-demo-owner!" } });
   expect(response.ok()).toBe(true);
   await page.goto("/assistant");
+  await expect(page.getByLabel("Tin nhắn")).toHaveAttribute("placeholder", "Ví dụ: Doanh thu hôm nay?");
   await send(page, "Cho xem đơn của Lan.");
   const log = page.getByRole("log");
   await expect(log).toContainText(/Nguyễn Thu Lan.*Trần Ngọc Lan/);
@@ -34,6 +35,17 @@ test("the seller can resolve a duplicate name and ask for a sales date range", a
   await send(page, "Doanh thu từ 2020-01-01 đến 2020-01-31 là bao nhiêu?");
   await expect(log).toContainText(/Từ 2020-01-01 đến 2020-01-31 có 0 đơn đã thanh toán/);
   await expect(actions).toContainText("Đọc báo cáo");
+});
+
+test("the staff assistant suggests an inventory question and respects reporting access", async ({ page, baseURL }) => {
+  const response = await page.request.post("/api/auth/login", { headers: { Origin: baseURL! },
+    data: { email: "staff@quanha.local", password: "QuanHa-demo-staff!" } });
+  expect(response.ok()).toBe(true);
+  await page.goto("/assistant");
+  await expect(page.getByLabel("Tin nhắn")).toHaveAttribute("placeholder", "Ví dụ: Trà đào còn bao nhiêu ly?");
+  await send(page, "Doanh thu hôm nay?");
+  await expect(page.getByRole("log")).toContainText("Tài khoản này không có quyền xem doanh thu.");
+  await expect(page.getByRole("complementary", { name: "Agent Actions" })).not.toContainText("Đọc báo cáo");
 });
 
 test("the storefront uses catalog filters and the policy saved by the owner", async ({ page, browser, baseURL }) => {
