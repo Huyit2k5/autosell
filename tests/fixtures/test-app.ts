@@ -7,7 +7,8 @@ import { createBedrockFixture } from "./bedrock";
 export const testPaymentSecret = "isolated-autosell-e2e-webhook-secret";
 
 export async function startTestApp(environment: NodeJS.ProcessEnv) {
-  const fixture = environment.TEST_BEDROCK_LIVE === "1" ? undefined : createBedrockFixture();
+  const useLiveModel = environment.TEST_AI_LIVE === "1" || environment.TEST_BEDROCK_LIVE === "1";
+  const fixture = useLiveModel ? undefined : createBedrockFixture();
   let port: number | undefined;
   if (fixture) {
     fixture.listen(0, "127.0.0.1");

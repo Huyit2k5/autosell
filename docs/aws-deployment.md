@@ -49,7 +49,7 @@ docker save -o autosell-web-arm64.tar autosell-web:local
 scp autosell-web-arm64.tar compose.yml Caddyfile ec2-user@YOUR_PUBLIC_IP:/opt/autosell/
 ```
 
-Trên VM, lưu `/opt/autosell/.env` với quyền `0600`. Cấu hình `SITE_HOSTNAME` là subdomain, `AWS_REGION=ap-southeast-1`, `LLM_PROVIDER=bedrock`, `BEDROCK_MODEL_ID` đã smoke test, và `PAYMENT_MODE=mock`. Tạo mật khẩu Postgres dạng hex để dùng an toàn trong `DATABASE_URL`. Tạo `PAYMENT_WEBHOOK_SECRET` riêng, tối thiểu 32 byte. Đặt hai mật khẩu tài khoản demo riêng có ít nhất 12 ký tự.
+Trên VM, lưu `/opt/autosell/.env` với quyền `0600`. Cấu hình `SITE_HOSTNAME` là subdomain, `AWS_REGION=ap-southeast-1`, `LLM_PROVIDER=bedrock`, `BEDROCK_MODEL_ID` đã smoke test, và `PAYMENT_MODE=mock`. Để `AWS_BEARER_TOKEN_BEDROCK` trống khi dùng IAM instance profile. Nếu dùng API key Bedrock hoặc model khác, xem [cấu hình model](./README.md#cấu-hình-model-cho-agent). Tạo mật khẩu Postgres dạng hex để dùng an toàn trong `DATABASE_URL`. Tạo `PAYMENT_WEBHOOK_SECRET` riêng, tối thiểu 32 byte. Đặt hai mật khẩu tài khoản demo riêng có ít nhất 12 ký tự.
 
 ```bash
 cd /opt/autosell
@@ -64,4 +64,4 @@ docker compose run --rm --no-deps web npm run ai:smoke
 docker compose up -d --no-build
 ```
 
-Kiểm tra URL HTTPS, endpoint `/api/shop/quan-ha/menu` và luồng chat tới thanh toán. Để kiểm chứng quyền của ứng dụng, chạy smoke test trong container trên VM bằng instance profile. PostgreSQL lưu trên named volume. Đơn chat trừ kho khi cửa hàng duyệt thành công. Sự kiện thanh toán hợp lệ chỉ cập nhật trạng thái và ghi doanh thu một lần.
+Kiểm tra URL HTTPS, endpoint `/api/shop/quan-ha/menu` và luồng chat tới thanh toán. Chạy smoke test trong container trên VM để kiểm chứng model và cách xác thực đã cấu hình. PostgreSQL lưu trên named volume. Đơn chat trừ kho khi cửa hàng duyệt thành công. Sự kiện thanh toán hợp lệ chỉ cập nhật trạng thái và ghi doanh thu một lần.

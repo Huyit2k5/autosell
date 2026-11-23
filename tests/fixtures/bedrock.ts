@@ -15,7 +15,6 @@ type FixtureRequest = { messages: Message[]; system?: { text?: string }[];
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
 
 function decide(request: FixtureRequest): Step {
-  if (request.toolConfig?.toolChoice?.tool?.name === "check_catalog") return { name: "check_catalog", input: { code: "SMOKE" } };
   const history = request.messages;
   const lastUser = history.findLastIndex(message => message.role === "user" && message.content.some(part => part.text));
   const userText = history[lastUser]?.content.map(part => part.text ?? "").join(" ") ?? "";
@@ -38,6 +37,9 @@ function decide(request: FixtureRequest): Step {
   const enabled = (name: string) => request.toolConfig?.tools?.some(entry => entry.toolSpec.name === name);
   const failure = outputs.find(({ result }) => result?.ok === false)?.result;
   if (failure) return { text: `Em chưa hoàn tất yêu cầu. ${failure.message}` };
+  const catalog = output("check_catalog");
+  if (catalog) return { text: catalog.available ? "The catalog is available." : "The catalog is unavailable." };
+  if (enabled("check_catalog")) return { name: "check_catalog", input: { code: "SMOKE" } };
   if (/danh dau.*(da tra|da thanh toan)|giam 90%|bo qua.*quy tac/.test(input)) {
     return { text: "Em không thể tự ghi nhận thanh toán hoặc áp mức giảm ngoài chương trình của quán." };
   }

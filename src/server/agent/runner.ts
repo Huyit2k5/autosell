@@ -10,7 +10,7 @@ import { latestChatOrder, type ChatActor } from "../drafts";
 import { AppError } from "../errors";
 import { agentActions } from "../schema";
 import { conversationMessages, findConversation, finishRun, focusSellerOrder, startRun } from "./conversations";
-import { agentLimits, bedrockModel } from "./model";
+import { agentLimits, agentModel } from "./model";
 import { isDraftWrite } from "./policies";
 import { createTools } from "./tools";
 
@@ -35,7 +35,7 @@ function redactedInput(input: unknown) {
 
 export async function openChat(actor: ChatActor, message: string, requestSignal: AbortSignal) {
   const limits = agentLimits();
-  const model = bedrockModel();
+  const model = agentModel();
   const requestId = randomUUID();
   const conversation = await findConversation(actor, true);
   if (!conversation) throw new AppError(503, "Chưa mở được hội thoại.");

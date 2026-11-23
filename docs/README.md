@@ -82,9 +82,22 @@ Sau khi build và chuẩn bị một cơ sở dữ liệu kiểm thử bằng `d
 ## Ảnh demo
 
 Bộ ảnh trong `public/drinks/` được tạo bằng ImageGen và chuyển sang WebP. Hai yêu cầu tạo ảnh gồm bộ ảnh studio dạng lưới 3 × 3 cho tám đồ uống Việt Nam trên nền pastel và ảnh bìa ngang với trà đào đá, matcha latte, nền vàng bơ cùng ánh sáng ban ngày. Các ảnh đại diện cho menu mẫu của TwoChickens.
-## Kiểm thử chat và thanh toán
+## Cấu hình model cho Agent
 
-Chạy `npm run ai:smoke` với `AWS_PROFILE`, `AWS_REGION` và `BEDROCK_MODEL_ID` đã cấu hình để kiểm tra một lần gọi công cụ thật trên Bedrock. Xem [runbook EC2 Singapore](./aws-deployment.md) để dựng demo.
+Chọn `LLM_PROVIDER` trong `.env.local` khi chạy local hoặc `.env` của Docker Compose. Điền model ID được cấp trên nhà cung cấp tương ứng. Lưu API key trong cấu hình backend.
+
+| `LLM_PROVIDER` | Biến cần điền |
+|---|---|
+| `bedrock` | `BEDROCK_MODEL_ID`, `AWS_REGION` và `AWS_BEARER_TOKEN_BEDROCK` nếu xác thực bằng API key. Nếu để key trống, SDK dùng AWS profile hoặc IAM role. |
+| `openai` | `OPENAI_API_KEY`, `OPENAI_MODEL_ID`. |
+| `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL_ID`. |
+| `openai-compatible` | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL_ID`. |
+
+Với model tự host, đặt base URL đến tiền tố API, ví dụ `https://ai.company.example/v1`. Backend AutoSell cần truy cập được máy chủ đó. Provider gửi key qua `Authorization: Bearer`. API cần hỗ trợ `/chat/completions`, gọi tool qua streaming và trả usage qua `stream_options.include_usage` để Agent theo dõi hạn mức token.
+
+Sau khi cấu hình, chạy `npm run ai:smoke`. Lệnh kiểm tra model gọi tool thử một lần và trả lời qua stream sau khi nhận kết quả, dùng dữ liệu thử riêng. Xem [runbook EC2 Singapore](./aws-deployment.md) để chạy trên AWS.
+
+## Kiểm thử chat và thanh toán
 
 Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.
 
