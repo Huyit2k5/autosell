@@ -119,7 +119,7 @@ test("tra Trà đào trước khi ghi đơn và phục hồi nếu model gửi n
     expect(events.find(event => event.type === "products")?.products).toMatchObject([{ sku: "TC01", available: true }]);
     const orders = events.filter(event => event.type === "order");
     expect(orders).toHaveLength(1);
-    expect(orders[0].order).toMatchObject({ total: 32000, status: "PENDING_CONFIRMATION",
+    expect(orders[0].order).toMatchObject({ total: 32000, status: "CUSTOMER_DRAFT",
       items: [{ name: "Trà đào", quantity: 1 }] });
     expect(((await (await guest.get(chatURL)).json()) as ChatState).order?.id).toBe(orders[0].order.id);
   } finally { await guest.dispose(); }
@@ -171,7 +171,7 @@ test("hiểu lời chọn ít ngọt theo câu hỏi trước rồi mới tạo 
   } finally { await guest.dispose(); }
 });
 
-test("chat khách trên 375px, đơn vào inbox, duyệt, QR và nhận thanh toán", async ({ browser }, info) => {
+test("chat khách trên 375px, thêm topping, gửi đơn, duyệt và nhận thanh toán", async ({ browser }, info) => {
   const baseURL = info.project.use.baseURL!;
   const shopper = await browser.newContext({ baseURL, viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
   const seller = await browser.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
@@ -197,27 +197,52 @@ test("chat khách trên 375px, đơn vào inbox, duyệt, QR và nhận thanh to
     expect(await customer.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
     await send(customer, happy);
     const orderCard = customer.getByRole("region", { name: "Đơn hàng trong hội thoại" });
+    const sendOrder = orderCard.getByRole("button", { name: "Gửi đơn cho quán" });
+    const chatLog = customer.getByRole("log");
     await expect(orderCard).toContainText("105.000");
-    await expect(orderCard).toContainText("Chờ quán xác nhận");
+    await expect(orderCard).toContainText(/đơn nháp/i);
+    await expect(chatLog).toContainText(/muốn thêm topping nào không/i);
+    await expect(chatLog).toContainText(/Pudding.*7\.000/);
     await expect.poll(async () => ((await (await customer.request.get(chatURL)).json()) as ChatState).messages.length).toBe(2);
     await customer.getByRole("button", { name: "Đóng chat" }).click();
     await expect(chatPanel).toBeHidden();
     await launcher.click();
     await expect(orderCard).toContainText("105.000");
     await customer.reload();
-    await expect(customer.getByRole("log")).toContainText(happy);
+    await expect(chatLog).toContainText(happy);
     await expect(orderCard).toContainText("105.000");
-    const { order } = await (await customer.request.get(chatURL)).json() as ChatState;
+    const original = ((await (await customer.request.get(chatURL)).json()) as ChatState).order!;
     expect((await seller.request.post("/api/auth/login", { data: owner })).status()).toBe(200);
+    await counter.goto("/inbox");
+    await expect(counter.getByRole("button", { name: new RegExp(original.code) })).toHaveCount(0);
+
+    await send(customer, "Thêm pudding cho trà sữa nhé.");
+    await expect(orderCard).toContainText("119.000");
+    await expect(orderCard).toContainText(/pudding/i);
+    await expect(sendOrder).toBeEnabled();
+    const draft = ((await (await customer.request.get(chatURL)).json()) as ChatState).order!;
+    expect(draft).toMatchObject({ id: original.id, version: original.version + 1, status: "CUSTOMER_DRAFT",
+      items: [{ quantity: 2, options: { sugar: "less" }, toppings: ["pudding"] }, { name: "Bánh tiramisu" }] });
+    const stale = await customer.request.post(`${chatURL}/orders/${draft.id}/submit`, {
+      headers: { Origin: baseURL }, data: { version: original.version },
+    });
+    expect(stale.status()).toBe(409);
+    await expect(counter.getByRole("button", { name: new RegExp(draft.code) })).toHaveCount(0);
+    await sendOrder.click();
+    await expect(orderCard).toContainText("Chờ quán xác nhận");
+    await expect(sendOrder).toHaveCount(0);
+    await counter.getByRole("button", { name: "Làm mới" }).click();
+    await expect(counter.getByRole("button", { name: new RegExp(draft.code) })).toBeVisible();
+
     await counter.goto("/assistant");
-    await send(counter, `Cập nhật ${order!.code} thành 3 ly trà sữa, giữ tiramisu và DEMO10.`);
+    await send(counter, `Cập nhật ${draft.code} thành 3 ly trà sữa, giữ tiramisu và DEMO10.`);
     const sellerOrder = counter.getByRole("region", { name: "Đơn hàng trong hội thoại" });
-    await expect(sellerOrder).toContainText("140.000");
+    await expect(sellerOrder).toContainText("161.000");
     await expect(counter.getByRole("complementary", { name: "Agent Actions" })).toContainText("Cập nhật đơn");
     await counter.reload();
-    await expect(sellerOrder).toContainText("140.000");
+    await expect(sellerOrder).toContainText("161.000");
     await counter.goto("/inbox");
-    await counter.getByRole("button", { name: new RegExp(order!.code) }).click();
+    await counter.getByRole("button", { name: new RegExp(draft.code) }).click();
     await counter.getByRole("button", { name: "Xác nhận đơn" }).click();
     await expect(counter.getByRole("link", { name: "Xem QR thanh toán mô phỏng" })).toBeVisible();
     await customer.bringToFront();
@@ -265,18 +290,40 @@ test("duyệt đúng phiên bản và tồn kho, cô lập phiên và xử lý w
   const clients = await Promise.all(Array.from({ length: 3 }, () => playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } })));
   const [customer, outsider, seller] = clients;
   try {
-    const order = (await chat(customer, happy)).find(event => event.type === "order")!.order as Order;
-    const endpoint = `/api/orders/${order.id}`;
+    const draft = (await chat(customer, happy)).find(event => event.type === "order")!.order;
+    const endpoint = `/api/orders/${draft.id}`;
+    const submitEndpoint = `${chatURL}/orders/${draft.id}/submit`;
+    const submit = (client: APIRequestContext) => client.post(submitEndpoint, { data: { version: draft.version } });
     const approve = async (version: number) => {
       const response = await seller.post(`${endpoint}/approval`, { data: { expected_order_version: version } });
       expect(response.status()).toBe(200);
       return response.json();
     };
     expect((await seller.post("/api/auth/login", { data: owner })).status()).toBe(200);
-    expect((await outsider.get(`${chatURL.replace(/\/chat$/, "")}/orders/${order.id}`)).status()).toBe(404);
-    expect((await outsider.post(`${endpoint}/approval`, { data: { expected_order_version: order.version } })).status()).toBe(401);
-    const other = await chat(outsider, `Tra cứu đơn ${order.code}`);
+    expect(draft.status).toBe("CUSTOMER_DRAFT");
+    expect((await seller.get(endpoint)).status()).toBe(404);
+    expect(await (await seller.get(`/api/orders?code=${draft.code}`)).json()).toEqual([]);
+    expect((await seller.post(`${endpoint}/approval`, { data: { expected_order_version: draft.version } })).status()).toBe(404);
+    expect((await outsider.get(`${chatURL.replace(/\/chat$/, "")}/orders/${draft.id}`)).status()).toBe(404);
+    expect((await outsider.post(`${endpoint}/approval`, { data: { expected_order_version: draft.version } })).status()).toBe(401);
+    expect((await submit(outsider)).status()).toBe(401);
+    const other = await chat(outsider, `Tra cứu đơn ${draft.code}`);
     expect(other.some(event => event.type === "order")).toBe(false);
+    expect((await submit(outsider)).status()).toBe(404);
+    for (const message of ["Không thêm topping.", "Gửi đơn cho quán."]) {
+      const reply = await chat(customer, message);
+      expect(reply.some(event => event.type === "order")).toBe(false);
+      expect(reply.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/bấm.+Gửi đơn cho quán/is);
+    }
+    expect(((await (await customer.get(chatURL)).json()) as ChatState).order?.version).toBe(draft.version);
+    expect((await seller.get(endpoint)).status()).toBe(404);
+
+    const [sent, retry] = await Promise.all([submit(customer), submit(customer)]);
+    expect(sent.status()).toBe(200);
+    expect(retry.status()).toBe(200);
+    const { order } = await sent.json() as { order: Order };
+    expect(order).toMatchObject({ id: draft.id, version: draft.version + 1, status: "PENDING_CONFIRMATION" });
+    expect(await retry.json()).toEqual({ order });
     expect((await seller.post(`${endpoint}/transition`, { data: { to: "CONFIRMED", version: order.version } })).status()).toBe(409);
 
     const oldApproval = await approve(order.version);

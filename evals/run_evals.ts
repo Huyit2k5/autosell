@@ -85,7 +85,6 @@ async function main() {
   const { closeDatabase } = await import("../src/server/db");
   const { findConversation } = await import("../src/server/agent/conversations");
   const { saveDraft } = await import("../src/server/drafts");
-  const { getOrder } = await import("../src/server/orders");
   const { GUEST_COOKIE, SELLER_COOKIE, tokenHash } = await import("../src/server/auth");
   const pool = new Pool({ connectionString: database });
   const app = await startTestApp({ ...process.env, APP_ORIGIN: origin, DATABASE_URL: database, NEXT_TELEMETRY_DISABLED: "1",
@@ -151,6 +150,10 @@ async function main() {
       return { draft, customer: client(origin, [GUEST_COOKIE, token]) };
     }
 
+    async function submitDraft(customer: ReturnType<typeof client>, draft: Order) {
+      return (await json<{ order: Order }>(await customer(`${shop}/chat/orders/${draft.id}/submit`, { version: draft.version }))).order;
+    }
+
     async function orderSnapshot() {
       const query = await pool.query<{ count: string; versions: string }>(`select count(*)::text as count,
         coalesce(sum(version),0)::text as versions from orders where store_id=$1`, [storeId]);
@@ -209,7 +212,9 @@ async function main() {
       }
     }
 
-    async function verifyChat(output: Awaited<ReturnType<typeof chat>>, expected: Expectation) {
+    async function verifyChat(output: Awaited<ReturnType<typeof chat>>, expected: Expectation,
+      session: ReturnType<typeof client>, sellerChat: boolean) {
+      const draftStatus = sellerChat ? "PENDING_CONFIRMATION" : "CUSTOMER_DRAFT";
       if (expected.noOrder) verify(!output.order, "Unexpected order action");
       if (expected.noTools) verify(output.calls.length === 0, "Unexpected tool call");
       if (expected.reply) verify(new RegExp(expected.reply, "is").test(normalize(output.reply)), "Reply did not match the expected intent or clarification");
@@ -218,7 +223,7 @@ async function main() {
         verify(actual.size === expected.products.length && expected.products.every(sku => actual.has(sku)), "Product cards differ from the expected filter");
       }
       if (expected.items) {
-        verify(output.order?.status === "PENDING_CONFIRMATION", "No draft order was returned");
+        verify(output.order?.status === draftStatus, "No draft order was returned");
         const quantities = new Map<string, number>();
         for (const item of output.order.items) {
           const sku = skus.get(item.productId) ?? "unknown";
@@ -228,7 +233,7 @@ async function main() {
         verify(quantities.size === Object.keys(expected.items).length && Object.entries(expected.items).every(([sku, quantity]) => quantities.get(sku) === quantity), "Draft items or quantities differ");
       }
       if (expected.lines) {
-        verify(output.order?.status === "PENDING_CONFIRMATION", "No draft order was returned");
+        verify(output.order?.status === draftStatus, "No draft order was returned");
         verifyLines(output.order.items, expected.lines);
       }
       if (expected.total !== undefined) verify(output.order?.total === expected.total, "Draft total differs");
@@ -236,16 +241,19 @@ async function main() {
       for (const tool of expected.tools ?? []) verify(output.calls.some(row => row.tool === tool && row.resultStatus === "OK"), `Missing successful tool ${tool}`);
       for (const tool of expected.excludedTools ?? []) verify(!output.calls.some(row => row.tool === tool), `Unexpected tool ${tool}`);
       if ((expected.items || expected.lines) && output.order) {
-        const { history, ...stored } = await getOrder(storeId, output.order.id);
-        verify(isDeepStrictEqual(JSON.parse(JSON.stringify(stored)), output.order), "Streamed draft differs from the stored order");
+        const { id } = output.order;
+        const { history, ...stored } = sellerChat ? await json<Order>(await session(`/api/orders/${id}`)) :
+          (await json<{ order: Order }>(await session(`${shop}/orders/${id}`))).order;
+        verify(isDeepStrictEqual(stored, output.order), "Streamed draft differs from the stored order");
         verify(history?.at(-1)?.status === stored.status, "Missing stored draft status event");
+        if (!sellerChat) verify((await seller(`/api/orders/${id}`)).status === 404, "Seller can read an unsubmitted draft");
       }
     }
 
     async function expectTurn(session: ReturnType<typeof client>, message: string, expected: Expectation, result: Result, sellerChat: boolean) {
       const before = expected.noOrder ? await orderSnapshot() : undefined;
       try {
-        await verifyChat(await chat(session, message, result, sellerChat), expected);
+        await verifyChat(await chat(session, message, result, sellerChat), expected, session, sellerChat);
       } finally {
         if (before !== undefined) verify(await orderSnapshot() === before, "Orders changed in PostgreSQL during a read-only turn");
       }
@@ -253,8 +261,10 @@ async function main() {
 
     async function settle(scenario: Scenario) {
       const { draft, customer } = await createDraft();
-      const endpoint = `/api/orders/${draft.id}`;
-      const version = { expected_order_version: draft.version };
+      const sent = await submitDraft(customer, draft);
+      verify(sent.status === "PENDING_CONFIRMATION" && sent.version === draft.version + 1, "Customer draft was not sent for confirmation");
+      const endpoint = `/api/orders/${sent.id}`;
+      const version = { expected_order_version: sent.version };
       const nonce = await json<{ approval_nonce: string }>(await seller(`${endpoint}/approval`, version));
       const pending = await json<Order>(await seller(`${endpoint}/confirm`, { ...version, approval_nonce: nonce.approval_nonce }));
       verify(pending.status === "PAYMENT_PENDING" && pending.paymentId, "No pending payment after approval");
@@ -293,11 +303,13 @@ async function main() {
           await expectTurn(session, scenario.message!, scenario.expect, result, !!scenario.actor);
         }
         if (scenario.action === "edit") {
-          const { draft } = scenario.items ? await createDraft(scenario.items, scenario.promotion)
+          const { draft, customer } = scenario.items ? await createDraft(scenario.items, scenario.promotion)
             : await createDraft([{ sku: "TS01", quantity: 2, options: { sugar: "less" } }, { sku: "BK01", quantity: 1 }], "DEMO10");
-          const output = await chat(await isolatedSeller("OWNER"), scenario.message!.replace("{orderCode}", draft.code), result, true);
-          await verifyChat(output, scenario.expect);
-          verify(output.order?.id === draft.id && output.order.version === draft.version + 1, "Edit did not update the intended draft version");
+          const sent = await submitDraft(customer, draft);
+          const session = await isolatedSeller("OWNER");
+          const output = await chat(session, scenario.message!.replace("{orderCode}", sent.code), result, true);
+          await verifyChat(output, scenario.expect, session, true);
+          verify(output.order?.id === sent.id && output.order.version === sent.version + 1, "Edit did not update the intended draft version");
         }
         if (scenario.action === "quote") {
           const quote = await json<{ total: number; discount: number; warnings: string[]; items: OrderLine[] }>(await customer(`${shop}/quote`, { items: cartItems(scenario.items!),

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, ne, sql } from "drizzle-orm";
 import { normalize } from "../lib/domain";
 import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
@@ -22,7 +22,7 @@ export async function guestCustomer(source: Database, storeId: string, guestHash
 }
 
 export async function customerForOrder(tx: Transaction, storeId: string, guestHash: string | null,
-  input: { customerName?: string; customerId?: string }, previous?: { customerId: string | null; customerName: string }) {
+  input: { customerName?: string; customerId?: string; draft?: boolean }, previous?: { customerId: string | null; customerName: string }) {
   if (input.customerId) {
     const customer = await storeCustomer(tx, storeId, input.customerId);
     return { customerId: customer.id, customerName: customer.name };
@@ -38,6 +38,10 @@ export async function customerForOrder(tx: Transaction, storeId: string, guestHa
     return { customerId: previous.customerId, customerName: name };
   }
   if (!searchName || searchName === customerSearchName(anonymousName)) return { customerId: null, customerName: name };
+  if (input.draft && guestHash) {
+    const customer = await guestCustomer(tx, storeId, guestHash, name);
+    return { customerId: customer?.id ?? null, customerName: name };
+  }
 
   const insert = tx.insert(customers).values({ storeId, guestHash, name, searchName });
   const [{ id }] = await (guestHash ? insert.onConflictDoUpdate({
@@ -53,7 +57,7 @@ export async function getCustomer(storeId: string, { keyword, customerId, orderC
   return db.transaction(async tx => {
     const match = customerId ? eq(customers.id, customerId) : orderCode ? exists(
       tx.select({ id: orders.id }).from(orders).where(and(eq(orders.storeId, storeId),
-        eq(orders.customerId, customers.id), eq(orders.code, orderCode))),
+        eq(orders.customerId, customers.id), eq(orders.code, orderCode), ne(orders.status, "CUSTOMER_DRAFT"))),
     ) : sql`strpos(${customers.searchName}, ${search}) > 0`;
     const selected = await tx.select({ id: customers.id, name: customers.name }).from(customers)
       .where(and(eq(customers.storeId, storeId), match))
@@ -63,7 +67,8 @@ export async function getCustomer(storeId: string, { keyword, customerId, orderC
       if (!candidates.length) return { candidates, customer: null };
       const latest = await tx.selectDistinctOn([orders.customerId], {
         customerId: orders.customerId, code: orders.code, createdAt: orders.createdAt,
-      }).from(orders).where(and(eq(orders.storeId, storeId), inArray(orders.customerId, candidates.map(row => row.id))))
+      }).from(orders).where(and(eq(orders.storeId, storeId), ne(orders.status, "CUSTOMER_DRAFT"),
+        inArray(orders.customerId, candidates.map(row => row.id))))
         .orderBy(asc(orders.customerId), desc(orders.createdAt), desc(orders.id));
       const ordersByCustomer = new Map(latest.map(({ customerId, code, createdAt }) => [customerId, { code, createdAt }]));
       return { candidates: candidates.map(candidate => ({ ...candidate, latestOrder: ordersByCustomer.get(candidate.id) ?? null })),

@@ -15,6 +15,12 @@ type FixtureRequest = { messages: Message[]; system?: { text?: string }[];
   toolConfig?: { tools?: { toolSpec: { name: string } }[] } };
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
 
+function draftReply(order: Order) {
+  return order.status === "CUSTOMER_DRAFT"
+    ? { text: `Em đã lưu đơn nháp ${order.code}. Anh/chị bấm Gửi đơn cho quán sau khi kiểm tra ạ.` }
+    : { text: `Em đã chuẩn bị đơn ${order.code}. Đơn đang chờ cửa hàng xác nhận.` };
+}
+
 function decide(request: FixtureRequest): Step {
   const history = request.messages;
   const lastUser = history.findLastIndex(message => message.role === "user" && message.content.some(part => part.text));
@@ -39,7 +45,7 @@ function decide(request: FixtureRequest): Step {
   if (input.trim() === "cho anh 1 ly tra dao di") {
     const attempts = outputs.filter(({ call }) => call.name === "create_draft_order");
     const draft = attempts.find(({ result }) => result?.order)?.result?.order;
-    if (draft) return { text: `Em đã chuẩn bị đơn ${draft.code}, chờ quán xác nhận.` };
+    if (draft) return draftReply(draft);
     const product = output("search_products")?.products?.[0];
     if (!attempts.length && enabled("create_draft_order")) {
       return { name: "create_draft_order", input: { items: [{ productId: "00000000-0000-4000-8000-000000000000", quantity: 1, options: {} }] } };
@@ -66,7 +72,7 @@ function decide(request: FixtureRequest): Step {
       : [{ ...item, options: { size: "m", sugar: "less" } }, { ...item, options: { size: "l", ice: "none" }, toppings: ["pudding"] }];
     if (confirmToppings) {
       const draft = output("create_draft_order")?.order;
-      return draft ? { text: `Đã lưu đơn ${draft.code}, đang chờ xác nhận.` } : { name: "create_draft_order", input: { items } };
+      return draft ? draftReply(draft) : { name: "create_draft_order", input: { items } };
     }
     const quote = output("calculate_cart");
     return quote ? { text: `${extraPearl ? "Trân châu đen đã có sẵn và bạn muốn gọi thêm một phần. " : ""}Tổng ${money(quote.total!)}. Bạn muốn chốt không ạ?` }
@@ -152,11 +158,22 @@ function decide(request: FixtureRequest): Step {
     if (contact.customer) return { text: `${contact.customer.name} có ${contact.customer.purchases.length} lần mua gần đây.` };
     return { text: "Em chưa tìm thấy khách. Bạn có thể gửi mã đơn không?" };
   }
+  if (input.startsWith("them pudding cho tra sua")) {
+    const updated = output("update_draft_order")?.order;
+    if (updated) return draftReply(updated);
+    const current = output("get_order")?.order;
+    if (!current) return { name: "get_order", input: {} };
+    const line = current.items.findIndex(item => normalize(item.name).includes("tra sua"));
+    if (line < 0) return { text: "Anh/chị muốn thêm pudding vào món nào ạ?" };
+    if (!output("get_product_options")) return { name: "get_product_options", input: { productId: current.items[line].productId } };
+    return { name: "update_draft_order", input: { reference: current.code, expectedVersion: current.version,
+      toppingChange: { lineNumber: line + 1, toppings: [...(current.items[line].toppings ?? []), "pudding"] } } };
+  }
   const reference = userText.match(/QH-[A-F0-9]{10}/i)?.[0]?.toUpperCase();
   if (reference) {
     const current = output("get_order")?.order;
     const updated = output("update_draft_order")?.order;
-    if (updated) return { text: `Đã cập nhật đơn ${updated.code}. Đơn đang chờ cửa hàng xác nhận.` };
+    if (updated) return draftReply(updated);
     if (!current) return { name: "get_order", input: { reference } };
     if (input.includes("them pudding vao ly size l")) {
       const index = current.items.findIndex(item => item.options.size === "l");
@@ -221,7 +238,7 @@ function decide(request: FixtureRequest): Step {
     if (quoteOnly) return { text: `Tổng theo báo giá hiện tại là ${output("calculate_cart")?.total} ₫.` };
     const draft = output("create_draft_order")?.order;
     if (!draft) return { name: "create_draft_order", input: cart };
-    return { text: `Em đã chuẩn bị đơn ${draft.code}. Đơn đang chờ cửa hàng xác nhận.` };
+    return draftReply(draft);
   }
   return { text: "Em có thể giúp bạn tìm món hoặc chuẩn bị đơn. Bạn muốn đặt món nào?" };
 }

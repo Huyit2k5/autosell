@@ -382,10 +382,11 @@ td small { display: block; color: var(--muted); }
 .chat-form .button { padding-inline: 11px; }
 .chat-products, .chat-order { flex: none; width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 10px; font-size: .85rem; }
 .chat-products { margin: 0; list-style: none; }
-.chat-products li, .chat-price { display: flex; justify-content: space-between; gap: 8px; }
+.chat-products li, .chat-price, .chat-order-detail { display: flex; justify-content: space-between; gap: 8px; }
 .chat-products li + li { margin-top: 5px; }
 .chat-products strong { white-space: nowrap; }
-.chat-price { font-size: .86rem; color: var(--muted); margin-block: 5px; }
+.chat-price, .chat-order-detail { font-size: .86rem; color: var(--muted); margin-block: 5px; }
+.chat-order-detail span:last-child { min-width: 0; overflow-wrap: anywhere; text-align: right; }
 .chat-order .section-head { flex-wrap: wrap; }
 .chat-order .status { font-size: .71rem; }
 .chat-order-links { margin-top: 8px; }

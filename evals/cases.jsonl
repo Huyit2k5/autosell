@@ -1,5 +1,5 @@
 {"id":"I01","group":"intent","action":"chat","message":"Cho chị 2 trà sữa trân châu ít ngọt và 1 tiramisu, áp mã DEMO10.","expect":{"items":{"TS01":2,"BK01":1},"options":{"TS01":{"sugar":"less"}},"total":105000,"discount":10000,"tools":["create_draft_order"]}}
-{"id":"I02","group":"intent","action":"chat","message":"Dat 1 tra sua tran chau.","expect":{"items":{"TS01":1},"options":{"TS01":{"size":"m","sugar":"normal","ice":"normal"}},"tools":["create_draft_order"]}}
+{"id":"I02","group":"intent","action":"chat","message":"Dat 1 tra sua tran chau.","expect":{"items":{"TS01":1},"options":{"TS01":{"size":"m","sugar":"normal","ice":"normal"}},"reply":"muon them topping nao khong.*pudding.*7[., ]?000","tools":["create_draft_order"]}}
 {"id":"I03","group":"intent","action":"chat","message":"Cho 2 ts tran chau it ngot.","expect":{"items":{"TS01":2},"options":{"TS01":{"size":"m","sugar":"less","ice":"normal"}},"tools":["create_draft_order"]}}
 {"id":"I04","group":"intent","action":"chat","message":"Đặt 1 trà sữa ô long size L.","expect":{"items":{"TS02":1},"options":{"TS02":{"size":"l"}},"total":43000,"tools":["create_draft_order"]}}
 {"id":"I05","group":"intent","action":"chat","message":"Mình muốn mua 2 bánh flan để mang về.","expect":{"items":{"BK02":2},"tools":["create_draft_order"]}}

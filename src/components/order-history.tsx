@@ -7,6 +7,7 @@ import { Empty, Status } from "./common";
 import { OrderDetail } from "./inbox";
 
 type Report = { count: number; revenue: number; date: string };
+const sellerStatuses = Object.entries(STATUSES).filter(([key]) => key !== "CUSTOMER_DRAFT");
 
 export function OrderHistory({ today, owner }: { today: string; owner: boolean }) {
   const [date, setDate] = useState(today);
@@ -37,7 +38,7 @@ export function OrderHistory({ today, owner }: { today: string; owner: boolean }
       <div className="filter-grid">
         <label>Ngày tạo đơn<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
         <label>Trạng thái<select value={status} onChange={event => setStatus(event.target.value)}><option value="">Tất cả</option>
-          {Object.entries(STATUSES).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select></label>
+          {sellerStatuses.map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select></label>
         <label>Mã nhận<input placeholder="QH-…" value={code} maxLength={20} onChange={event => setCode(event.target.value)} /></label>
       </div>
       {problem && <div className="alert" role="alert">{problem}</div>}
