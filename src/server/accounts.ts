@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, notInArray, sql } from "drizzle-orm";
 import type { CartItem, Options } from "../lib/domain";
 import { hashPassword, linkGuest, verifyPassword } from "./auth";
 import { db } from "./db";
@@ -55,6 +55,18 @@ export async function usualDrinks(storeId: string, accountId: string, take = 3):
     const best = [...entry.configs.values()].reduce((top, config) => config.times > top.times ? config : top);
     return { productId, name: entry.name, times: entry.times, labels: best.labels, item: best.item };
   });
+}
+
+// The account's own placed orders across all its devices, newest first. Only called with an id from accountOf.
+export async function recentOrders(storeId: string, accountId: string, take = 10) {
+  const rows = await db.select({ id: orders.id, code: orders.code, status: orders.status, total: orders.total, createdAt: orders.createdAt })
+    .from(orders).innerJoin(guestSessions, eq(orders.guestHash, guestSessions.hash))
+    .where(and(eq(guestSessions.accountId, accountId), eq(orders.storeId, storeId), ne(orders.status, "CUSTOMER_DRAFT")))
+    .orderBy(desc(orders.createdAt)).limit(take);
+  const items = rows.length ? await db.select({ orderId: orderItems.orderId, name: orderItems.name, quantity: orderItems.quantity, labels: orderItems.labels })
+    .from(orderItems).where(inArray(orderItems.orderId, rows.map(row => row.id))).orderBy(orderItems.position) : [];
+  return rows.map(({ id, createdAt, ...row }) => ({ ...row, placedAt: createdAt.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }),
+    items: items.filter(item => item.orderId === id).map(({ name, quantity, labels }) => ({ name, quantity, labels })) }));
 }
 
 export const MAX_NOTES = 20;

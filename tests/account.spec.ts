@@ -30,6 +30,9 @@ test("khách đăng ký, đặt món, đổi thiết bị vẫn thấy món hay 
     await page.goto("/account");
     await expect(page.locator(".account-usuals li")).toContainText(["Trà sữa trân châu"]);
 
+    const history = await page.request.post("/api/shop/quan-ha/chat", { headers: { Origin: baseURL! }, data: { message: "Đơn cũ của em có gì?" } });
+    expect(await history.text()).toContain("Trà sữa trân châu");
+
     const chat = await page.request.post("/api/shop/quan-ha/chat", { headers: { Origin: baseURL! }, data: { message: "Nhớ giúp em không uống đồ có sữa" } });
     expect(await chat.text()).toContain("Em đã ghi nhớ: không uống đồ có sữa");
     await page.reload();
