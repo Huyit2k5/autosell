@@ -77,6 +77,17 @@ it("saves, caps, scopes and deletes the preferences the agent remembers", async 
   expect(await accountNote(store.id, lan.hash)).not.toContain("Thích vị đào");
   await expect(deleteNote(minh.id, mine.id)).rejects.toMatchObject({ status: 404 });
 
+  const listOrders = (guestHash: string) => createTools({ ...base, guestHash }, randomUUID(), randomUUID(), async (_name, _id, _input, run) => run())
+    .list_my_orders.execute!({}, { toolCallId: randomUUID(), messages: [] }) as Promise<{ orders: { code: string; items: { name: string }[] }[] }>;
+  await expect(listOrders(randomUUID())).rejects.toMatchObject({ status: 403 });
+  expect((await listOrders(minh.hash)).orders).toEqual([]);
+  const { orders } = await import("../../src/server/schema");
+  const [first] = await db.insert(orders).values({ storeId: store.id, guestHash: lan.hash, code: `QH-${randomUUID().slice(0, 10).toUpperCase()}`,
+    requestKey: randomUUID(), requestHash: "x", customerName: "Lan", total: 0 }).returning();
+  const listed = (await listOrders(lan.hash)).orders;
+  expect(listed.map(order => order.code)).toEqual([first.code]);
+  expect((await listOrders(minh.hash)).orders).toEqual([]);
+
   for (let index = 1; index < MAX_NOTES; index++) await remember(lan.hash, `Ghi nhớ số ${index}`);
   await expect(remember(lan.hash, "Ghi nhớ thừa")).rejects.toMatchObject({ status: 409 });
   await deleteNote(lan.id, mine.id);

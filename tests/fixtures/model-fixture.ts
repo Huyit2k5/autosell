@@ -56,6 +56,12 @@ function decide(request: FixtureRequest): Step {
     if (used.some(call => call.name === "remember_preference")) return { text: "Em chưa lưu được ghi nhớ này." };
     return { name: "remember_preference", input: { note: userText.replace(/^nhớ giúp em\s*/i, "").trim() } };
   }
+  if (input.startsWith("don cu cua em") && enabled("list_my_orders")) {
+    const listed = output("list_my_orders") as { orders?: { code: string; items: { name: string }[] }[] } | undefined;
+    if (listed?.orders) return { text: listed.orders.map(order => `${order.code}: ${order.items.map(item => item.name).join(", ")}`).join("; ") || "Chưa có đơn nào." };
+    if (used.some(call => call.name === "list_my_orders")) return { text: "Mời khách đăng nhập ở trang Tài khoản." };
+    return { name: "list_my_orders", input: {} };
+  }
   if (input.trim() === "cho anh 1 ly tra dao di") {
     const attempts = outputs.filter(({ call }) => call.name === writeTool);
     const written = attempts.find(({ result }) => result?.order || result?.cart)?.result;

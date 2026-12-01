@@ -6,6 +6,7 @@ it("lets the customer read the catalog and fill a cart but never write an order"
   expect(customer).toEqual([
     "search_products", "get_product_options", "get_product_stock", "get_applicable_promotions",
     "calculate_cart", "get_store_faq", "recommend_combos", "get_order", "get_nutrition_breakdown", "set_cart", "remember_preference",
+    "list_my_orders",
   ]);
   expect(customer).not.toContain("create_draft_order");
   expect(customer).not.toContain("update_draft_order");

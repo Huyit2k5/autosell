@@ -3,7 +3,7 @@ import { z } from "zod";
 import { cartItemFromOrder, CATEGORIES, localDate, MAX_TOPPINGS, normalize } from "../../lib/domain";
 import { estimateNutrition, nutritionBreakdown, type NutritionEstimate } from "../../lib/nutrition";
 import { searchProducts } from "../../lib/product-search";
-import { accountOf, addNote } from "../accounts";
+import { accountOf, addNote, recentOrders } from "../accounts";
 import { catalog, ingredientList, storeFaq } from "../catalog";
 import { getCustomer } from "../customers";
 import { latestChatOrder, saveDraft, type ChatActor, type DraftQuote } from "../drafts";
@@ -165,6 +165,13 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         const account = await accountOf(actor.storeId, actor.guestHash);
         if (!account) throw new AppError(403, "Khách chưa đăng nhập nên chưa lưu được. Mời khách đăng nhập ở trang Tài khoản.");
         return addNote(account.id, note);
+      }),
+    list_my_orders: define("list_my_orders", "Liệt kê tối đa 10 đơn đã đặt của khách đã đăng nhập, đơn mới nhất xếp đầu tiên (mã, trạng thái, tổng tiền, món). Dùng khi khách hỏi về đơn hoặc món đã uống trước đây. Muốn xem chi tiết một đơn thì dùng get_order với mã đơn.",
+      z.strictObject({}), async () => {
+        if (actor.kind !== "CUSTOMER") throw new AppError(403, "Chỉ khách mới xem được đơn của mình ở đây.");
+        const account = await accountOf(actor.storeId, actor.guestHash);
+        if (!account) throw new AppError(403, "Khách chưa đăng nhập nên em chưa xem được lịch sử đơn. Mời khách đăng nhập ở trang Tài khoản.");
+        return { orders: await recentOrders(actor.storeId, account.id) };
       }),
     update_draft_order: define("update_draft_order", "Sửa đơn nháp theo mã và phiên bản từ get_order. Chọn quantityChange để đổi số lượng một dòng, toppingChange để đổi topping một dòng, hoặc items để sửa cả giỏ. Đổi một dòng giữ mọi lựa chọn khác. Khi gửi items, bỏ qua promotionCode để giữ mã hoặc dùng null để bỏ mã.",
       draftInput.extend({ reference, expectedVersion: z.number().int().min(1), items: cart.optional(),
