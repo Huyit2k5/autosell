@@ -149,7 +149,9 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         snacks: z.number().int().min(0).max(10), drinkOptions: options.optional(), drinkToppings: toppingCodes.optional() })
         .refine(input => input.drinks + input.snacks > 0, "Cần ít nhất một ly nước hoặc món ăn nhẹ."),
       input => recommendCombos(actor.storeId, input)),
-    create_draft_order: define("create_draft_order", "Ghi đơn nháp ngay khi có yêu cầu đặt rõ món và số lượng. Tự điền tùy chọn mặc định, kiểm tra tồn, kiểm mã và tính tổng. Đơn mới ở trạng thái chờ xác nhận.",
+    create_draft_order: define("create_draft_order", `Ghi đơn nháp ngay khi có yêu cầu đặt rõ món và số lượng. Tự điền tùy chọn mặc định, kiểm tra tồn, kiểm mã và tính tổng. ${actor.kind === "CUSTOMER"
+      ? "Đơn ở trạng thái CUSTOMER_DRAFT. Khách duyệt rồi bấm Gửi đơn cho quán trên thẻ đơn."
+      : "Đơn mới ở trạng thái chờ xác nhận."}`,
       draftInput, async input => ({ order: await saveDraft(actor, conversationId, requestId, input) })),
     set_cart: define("set_cart", "Đặt giỏ hàng của khách trên trang giỏ hàng, KHÔNG tạo đơn. Gửi toàn bộ giỏ sau khi thêm, sửa hoặc bỏ món, gồm cả các dòng đang có trong giỏ hiện tại. Tách mỗi cấu hình thành một dòng. Dùng options cho size, đường và đá, toppings cho mã phần gọi thêm trên mỗi ly. Giao diện sẽ chuyển khách sang giỏ hàng để họ kiểm tra và tự gửi đơn.",
       z.strictObject({ items: cart }), async ({ items }) => {

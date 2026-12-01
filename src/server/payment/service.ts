@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, ne, or } from "drizzle-orm";
 import { db, type Transaction } from "../db";
 import { AppError } from "../errors";
 import { orders, paymentEvents, payments } from "../schema";
@@ -23,7 +23,8 @@ export async function startPayment(tx: Transaction, order: OrderRow, actorId: st
 export async function retryPayment(storeId: string, actorId: string, orderId: string, version: number) {
   const adapter = mockPayments();
   return db.transaction(async tx => {
-    const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.storeId, storeId))).for("update");
+    const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.storeId, storeId),
+      ne(orders.status, "CUSTOMER_DRAFT"))).for("update");
     if (!order) throw new AppError(404, "Không tìm thấy đơn.");
     if (order.status === "PAYMENT_PENDING" && order.version === version + 1) {
       const [active] = await tx.select().from(payments).where(and(eq(payments.orderId, order.id), eq(payments.status, "PENDING")));

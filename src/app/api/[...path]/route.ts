@@ -6,6 +6,7 @@ import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, 
 import { conversationActions, getChatState } from "@/server/agent/conversations";
 import { openChat } from "@/server/agent/runner";
 import { adjustStock, catalog, ingredientList, publicStore, saveIngredient, saveProduct, setToppingAvailability, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
+import { submitCustomerDraft } from "@/server/drafts";
 import { AppError } from "@/server/errors";
 import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
@@ -54,7 +55,9 @@ async function route(request: NextRequest, { params }: Context) {
   try {
     const [area, id, operation, subId, ...extra] = (await params).path;
     const method = request.method;
-    if (extra.length) throw new AppError(404, "Không tìm thấy đường dẫn.");
+    const customerSubmit = method === "POST" && area === "shop" && operation === "chat" && subId === "orders"
+      && extra.length === 2 && extra[1] === "submit";
+    if (extra.length && !customerSubmit) throw new AppError(404, "Không tìm thấy đường dẫn.");
     if (method === "POST" && area === "webhooks" && id === "payment" && !operation) {
       return respond(await receivePaymentWebhook(await rawBody(request), request.headers.get("x-payment-timestamp"), request.headers.get("x-payment-signature")));
     }
@@ -70,6 +73,14 @@ async function route(request: NextRequest, { params }: Context) {
     }
 
     if (area === "shop" && id) {
+      if (customerSubmit) {
+        const session = await guest(request);
+        if (!session) throw new AppError(401, "Phiên đặt hàng đã hết hạn. Vui lòng tải lại hội thoại.");
+        const orderId = verify.uuid.parse(extra[0]);
+        const { version } = verify.customerDraftSubmit.parse(await body(request));
+        await Promise.all([limit(`order-session:${session.hash}`, 15, 600), limit(`order-network:${clientKey(request)}`, 100, 600)]);
+        return respond({ order: await submitCustomerDraft(id, session.hash, orderId, version) });
+      }
       if (method === "GET" && operation === "menu" && !subId) {
         const store = await storeBySlug(id);
         return respond({ store: publicStore(store), products: await catalog(store.id) });

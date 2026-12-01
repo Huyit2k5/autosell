@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { cartItemFromOrder, type CartItem, type Order, type OrderLine, type OrderStatus } from "../lib/domain";
 import { estimateCartNutrition } from "../lib/nutrition";
@@ -134,7 +134,8 @@ export async function getOrder(storeId: string, reference: string, guestHash?: s
   return db.transaction(async tx => {
     const [row] = await tx.select().from(orders).where(and(
       eq(orders.storeId, storeId), reference.startsWith("QH-") ? eq(orders.code, reference) : eq(orders.id, reference),
-      guestHash ? eq(orders.guestHash, guestHash) : undefined, conversationId ? eq(orders.conversationId, conversationId) : undefined,
+      guestHash ? eq(orders.guestHash, guestHash) : ne(orders.status, "CUSTOMER_DRAFT"),
+      conversationId ? eq(orders.conversationId, conversationId) : undefined,
     ));
     if (!row) throw new AppError(404, "Không tìm thấy đơn trong phiên này.");
     const [result] = await hydrateOrders([row], tx);
@@ -161,6 +162,7 @@ const vietnamDay = (value: typeof orders.createdAt | typeof payments.paidAt) =>
 
 export async function history(storeId: string, filters: { date?: string; status?: OrderStatus; code?: string }) {
   return hydrateOrders(await db.select().from(orders).where(and(eq(orders.storeId, storeId),
+    ne(orders.status, "CUSTOMER_DRAFT"),
     filters.date ? sql`${vietnamDay(orders.createdAt)} = ${filters.date}::date` : undefined,
     filters.status ? eq(orders.status, filters.status) : undefined,
     filters.code ? ilike(orders.code, `%${filters.code.replace(/[%_\\]/g, "")}%`) : undefined,
@@ -183,6 +185,7 @@ export async function dailyReport(storeId: string, date: string) {
 }
 
 const allowed: Record<OrderStatus, readonly OrderStatus[]> = {
+  CUSTOMER_DRAFT: [],
   PENDING_CONFIRMATION: ["CONFIRMED", "CANCELLED"],
   CONFIRMED: ["PREPARING", "CANCELLED"],
   PAYMENT_PENDING: ["CANCELLED"],
@@ -232,7 +235,9 @@ export async function moveStock(tx: Transaction, storeId: string, actorId: strin
 
 export async function advanceOrder(storeId: string, actorId: string, id: string, input: z.infer<typeof transition>) {
   return db.transaction(async tx => {
-    const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), eq(orders.storeId, storeId))).for("update");
+    const [order] = await tx.select().from(orders).where(and(
+      eq(orders.id, id), eq(orders.storeId, storeId), ne(orders.status, "CUSTOMER_DRAFT"),
+    )).for("update");
     if (!order) throw new AppError(404, "Không tìm thấy đơn.");
     if (order.source !== "MENU" && input.to === "CONFIRMED") throw new AppError(409, "Đơn chat phải được duyệt bằng mã xác nhận.");
     if (order.source !== "MENU" && input.to === "CANCELLED" && ["PAID", "PREPARING", "READY"].includes(order.status)) {
@@ -258,7 +263,8 @@ export async function advanceOrder(storeId: string, actorId: string, id: string,
 
 export async function recordOrderStatus(tx: Transaction, order: typeof orders.$inferSelect, status: OrderStatus, actorId: string | null, reason: string | null = null) {
   const version = order.version + 1;
-  const [updated] = await tx.update(orders).set({ version, status, reason }).where(eq(orders.id, order.id)).returning();
-  await tx.insert(orderEvents).values({ orderId: order.id, actorId, status, version, reason });
+  const submittedAt = order.status === "CUSTOMER_DRAFT" && status === "PENDING_CONFIRMATION" ? { createdAt: new Date() } : {};
+  const [updated] = await tx.update(orders).set({ version, status, reason, ...submittedAt }).where(eq(orders.id, order.id)).returning();
+  await tx.insert(orderEvents).values({ orderId: order.id, actorId, status, version, reason, ...submittedAt });
   return updated;
 }

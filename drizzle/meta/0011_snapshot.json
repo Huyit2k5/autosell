@@ -1,5 +1,5 @@
 {
-  "id": "c3a91a8e-eb72-4a8e-94ac-42fb2732b0eb",
+  "id": "f1f9c5f5-c02d-4fb9-8938-3e000c6d5571",
   "prevId": "a2e116bf-2a84-4f2f-8db8-95db9807a90d",
   "version": "7",
   "dialect": "postgresql",
@@ -638,85 +638,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.ingredients": {
-      "name": "ingredients",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "store_id": {
-          "name": "store_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "code": {
-          "name": "code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kcal_per_100": {
-          "name": "kcal_per_100",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'recipe'"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "ingredients_store_id_stores_id_fk": {
-          "name": "ingredients_store_id_stores_id_fk",
-          "tableFrom": "ingredients",
-          "tableTo": "stores",
-          "columnsFrom": [
-            "store_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "ingredients_store_id_code_unique": {
-          "name": "ingredients_store_id_code_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "store_id",
-            "code"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "ingredient_kcal_range": {
-          "name": "ingredient_kcal_range",
-          "value": "\"ingredients\".\"kcal_per_100\" between 0 and 1000"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.inventory": {
@@ -1983,12 +1904,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "recipe": {
-          "name": "recipe",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "included_toppings": {
           "name": "included_toppings",
           "type": "jsonb",
@@ -2451,7 +2366,8 @@
         "CANCELLED",
         "PAYMENT_PENDING",
         "PAYMENT_FAILED",
-        "PAID"
+        "PAID",
+        "CUSTOMER_DRAFT"
       ]
     }
   },

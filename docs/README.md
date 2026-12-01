@@ -120,6 +120,8 @@ Chạy migration trước khi dùng code mới. Các món hiện có giữ lựa
 
 Trong chat khách, thử “Cho 2 trà sữa trân châu. Một ly M ít ngọt, một ly L không đá thêm pudding. Báo tổng trước nhé.” Tổng demo là 82.000 đồng. Sau khi gửi “Chốt đơn đó giúp mình”, agent đưa đúng hai dòng đó vào giỏ hàng của khách. Pudding chỉ xuất hiện trên dòng size L. Trang giỏ hàng tính lại giá, nên khách thấy giá mới nếu phụ thu đã đổi. Chạy các mã `T01,T02,T03,T04,T05` để kiểm tra riêng các tình huống topping.
 
+Agent gợi ý topping còn bán cùng phụ thu khi đơn nháp có món phù hợp. Khách có thể nhắn thêm topping, xem lại đơn nháp rồi bấm **Gửi đơn cho quán**. Sau bước này, đơn xuất hiện trong hộp đơn để quán xác nhận.
+
 ## Calo trên thực đơn
 
 Chạy migration để thêm cấu hình calo. Trong **Sản phẩm**, chủ quán nhập kcal mỗi phần theo size và mức đường, cùng kcal của từng phần topping gọi thêm. Giá trị cơ sở đã bao gồm thành phần trong công thức mặc định. Bật tùy chọn đổi đá giữ nguyên calo nếu định lượng nguyên liệu có calo thực sự giữ nguyên. Menu lọc theo cấu hình mặc định, còn hộp chọn món và giỏ cập nhật theo lựa chọn thực tế. Tổng kcal của giỏ xuất hiện khi có đủ số liệu cho mọi dòng.

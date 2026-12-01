@@ -5,8 +5,9 @@ import { propagateAttributes, startActiveObservation } from "@langfuse/tracing";
 import { stepCountIs, streamText } from "ai";
 import { ZodError } from "zod";
 import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct } from "../../lib/chat";
-import { localDate, money, normalize, type CartItem, type Order, type OrderLine } from "../../lib/domain";
+import { localDate, MAX_TOPPINGS, money, normalize, type CartItem, type Order, type OrderLine } from "../../lib/domain";
 import { nutritionLabel, type estimateCartNutrition } from "../../lib/nutrition";
+import { catalog } from "../catalog";
 import { db } from "../db";
 import { latestChatOrder, saveDraft, type ChatActor, type DraftQuote } from "../drafts";
 import { quoteCart } from "../orders";
@@ -40,6 +41,26 @@ function redactedInput(input: unknown) {
 function confirmsQuote(message: string) {
   const request = normalize(message).trim().replace(/[!.]+$/, "");
   return /^(?:ok[ ,]+)?(?:chot(?: (?:don|gio)(?: (?:do|nay))?)?|(?:dat|lay) (?:nhu vay|(?:don|gio) (?:do|nay)))(?: (?:giup (?:minh|em|anh|chi|toi)|nhe|di|a))?$/.test(request);
+}
+
+const sendDraftHint = "Anh/chị xem lại đơn rồi bấm “Gửi đơn cho quán” để quán xác nhận nhé.";
+const declinesToppings = /\b(?:khong (?:can |muon )?(?:them|chon)(?: them)? topping|bo qua topping)\b/;
+
+function keepsDraft(message: string) {
+  const request = message.replace(/[.!?]+$/, "");
+  return confirmsQuote(request) || /^(?:gui(?: don)?(?: (?:nay|do))?(?: (?:cho|den) quan)?|giu nguyen(?: don)?|khong (?:can |muon )?(?:them|chon)(?: them)? topping|bo qua topping)(?: (?:giup (?:minh|em|anh|chi|toi)|nhe|di|a))?$/.test(request);
+}
+
+async function draftToppingQuestion(storeId: string, items: OrderLine[]) {
+  const ids = [...new Set(items.filter(item => !item.toppings?.length).map(item => item.productId))];
+  if (!ids.length) return;
+  const products = await catalog(storeId, { ids });
+  const suggestions = products.flatMap(product => {
+    if (product.stock < 1 || (product.maxToppings ?? MAX_TOPPINGS) < 1) return [];
+    const toppings = product.toppings?.filter(topping => topping.available).slice(0, 3) ?? [];
+    return toppings.length ? [`${product.name} có ${toppings.map(topping => `${topping.label} (+${money(topping.extra)}/phần)`).join(", ")}.`] : [];
+  });
+  if (suggestions.length) return ["Anh/chị muốn thêm topping nào không ạ?", ...suggestions.slice(0, 3)].join("\n");
 }
 
 function mentionsTotal(text: string, total: number) {
@@ -121,6 +142,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
         root.update({ input: message });
         let text = "";
         let written: Order | undefined;
+        let createdDraft = false;
         let writeFailure: string | undefined;
         let quote: { items: OrderLine[]; total: number; warnings: string[]; nutrition?: ReturnType<typeof estimateCartNutrition> } | undefined;
         let nutritionSearch: NutritionSearchProduct[] | undefined;
@@ -176,7 +198,10 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
             return { ok: false, message };
           }
           const order = write || name === "get_order" ? (result as { order?: Order }).order : undefined;
-          if (write) written = order;
+          if (write) {
+            written = order;
+            createdDraft = name === "create_draft_order";
+          }
           if (name === "calculate_cart") quote = result as NonNullable<typeof quote>;
           if (name === "set_cart") {
             cartSet = (result as { cart: CartItem[] }).cart;
@@ -222,6 +247,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
               ...(stepNumber === 0 ? { toolChoice: { type: "tool", toolName: "search_products" } as const } : {}),
             } : resolvedProducts.size ? undefined : { activeTools: toolsBeforeProductLookup },
             stopWhen: [stepCountIs(limits.toolCalls + 1), () => (menuResolvesTopping && nutritionSearch !== undefined)
+              || written?.status === "CUSTOMER_DRAFT"
               || calls > limits.toolCalls || usage.input + usage.output >= run.reservation * 0.75],
             onStepFinish: async step => {
               usage.input += step.usage.inputTokens ?? 0;
@@ -235,7 +261,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
             },
           });
           for await (const part of result.fullStream) {
-            if (part.type === "text-delta" && !menuResolvesTopping) {
+            if (part.type === "text-delta" && !menuResolvesTopping && written?.status !== "CUSTOMER_DRAFT") {
               text += part.text;
               emit({ type: "text", text: part.text });
             }
@@ -245,7 +271,10 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
         }
 
         try {
-          if (confirmation) {
+          if (actor.kind === "CUSTOMER" && latest?.status === "CUSTOMER_DRAFT" && keepsDraft(normalized)) {
+            text = sendDraftHint;
+            emit({ type: "text", text });
+          } else if (confirmation) {
             for (const { productId } of confirmation.cart.items) resolvedProducts.add(productId);
             // Customers confirm into their cart (they place the order there); sellers still save a draft.
             if (actor.kind === "CUSTOMER") await observe("set_cart", randomUUID(), { items: confirmation.cart.items }, async () => ({ cart: confirmation.cart.items }));
@@ -257,7 +286,18 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
           }
           if (nutritionSearch?.length) emit({ type: "products", products: nutritionSearch.map(({ id, sku, name, price, available, estimate }) =>
             ({ id, sku, name, price, available, estimate })) });
-          if (!text.trim() && state === "OK") {
+          if (written?.status === "CUSTOMER_DRAFT") {
+            const question = createdDraft && !declinesToppings.test(normalized)
+              ? await draftToppingQuestion(actor.storeId, written.items).catch(() => undefined) : undefined;
+            const acknowledgement = createdDraft ? "Đã lưu đơn nháp" : "Đã cập nhật đơn nháp";
+            const reply = [
+              `${acknowledgement} ${written.code}. Tổng ${money(written.total)}.`,
+              question, sendDraftHint,
+            ].filter(Boolean).join("\n");
+            const addition = text.trim() ? `\n${reply}` : reply;
+            text += addition;
+            emit({ type: "text", text: addition });
+          } else if (!text.trim() && state === "OK") {
             const quoteReply = quote && [
               ...quote.items.map((item, index) => {
                 const estimate = quote?.nutrition?.lines[index];

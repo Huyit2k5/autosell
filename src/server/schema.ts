@@ -5,7 +5,7 @@ import type { DraftQuote } from "./drafts";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 export const role = pgEnum("seller_role", ["OWNER", "STAFF"]);
-export const status = pgEnum("order_status", ["PENDING_CONFIRMATION", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID"]);
+export const status = pgEnum("order_status", ["PENDING_CONFIRMATION", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "CUSTOMER_DRAFT"]);
 export const channel = pgEnum("conversation_channel", ["CUSTOMER", "SELLER"]);
 export const messageRole = pgEnum("chat_message_role", ["USER", "ASSISTANT"]);
 export const orderSource = pgEnum("order_source", ["MENU", "CUSTOMER_CHAT", "SELLER_CHAT"]);

@@ -29,6 +29,7 @@ export type Role = "OWNER" | "STAFF";
 export type OrderSource = "MENU" | "CUSTOMER_CHAT" | "SELLER_CHAT";
 
 export const STATUSES = {
+  CUSTOMER_DRAFT: { label: "Đơn nháp", color: "amber" },
   PENDING_CONFIRMATION: { label: "Chờ quán xác nhận", color: "amber" },
   CONFIRMED: { label: "Quán đã xác nhận", color: "blue" },
   PAYMENT_PENDING: { label: "Mời bạn thanh toán", color: "blue" },

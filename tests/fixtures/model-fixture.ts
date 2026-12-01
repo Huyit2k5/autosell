@@ -18,6 +18,12 @@ type CompletionRequest = { stream?: boolean; tools?: { function: { name: string 
     tool_calls?: { id: string; function: { name: string; arguments: string } }[]; tool_call_id?: string }[] };
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
 
+function draftReply(order: Order) {
+  return order.status === "CUSTOMER_DRAFT"
+    ? { text: `Em đã lưu đơn nháp ${order.code}. Anh/chị bấm Gửi đơn cho quán sau khi kiểm tra ạ.` }
+    : { text: `Em đã chuẩn bị đơn ${order.code}. Đơn đang chờ cửa hàng xác nhận.` };
+}
+
 function decide(request: FixtureRequest): Step {
   const history = request.messages;
   const lastUser = history.findLastIndex(message => message.role === "user" && message.content.some(part => part.text));
@@ -167,11 +173,22 @@ function decide(request: FixtureRequest): Step {
     if (contact.customer) return { text: `${contact.customer.name} có ${contact.customer.purchases.length} lần mua gần đây.` };
     return { text: "Em chưa tìm thấy khách. Bạn có thể gửi mã đơn không?" };
   }
+  if (input.startsWith("them pudding cho tra sua")) {
+    const updated = output("update_draft_order")?.order;
+    if (updated) return draftReply(updated);
+    const current = output("get_order")?.order;
+    if (!current) return { name: "get_order", input: {} };
+    const line = current.items.findIndex(item => normalize(item.name).includes("tra sua"));
+    if (line < 0) return { text: "Anh/chị muốn thêm pudding vào món nào ạ?" };
+    if (!output("get_product_options")) return { name: "get_product_options", input: { productId: current.items[line].productId } };
+    return { name: "update_draft_order", input: { reference: current.code, expectedVersion: current.version,
+      toppingChange: { lineNumber: line + 1, toppings: [...(current.items[line].toppings ?? []), "pudding"] } } };
+  }
   const reference = userText.match(/QH-[A-F0-9]{10}/i)?.[0]?.toUpperCase();
   if (reference) {
     const current = output("get_order")?.order;
     const updated = output("update_draft_order")?.order;
-    if (updated) return { text: `Đã cập nhật đơn ${updated.code}. Đơn đang chờ cửa hàng xác nhận.` };
+    if (updated) return draftReply(updated);
     if (!current) return { name: "get_order", input: { reference } };
     if (input.includes("them pudding vao ly size l")) {
       const index = current.items.findIndex(item => item.options.size === "l");

@@ -44,7 +44,10 @@ async function readStream(response: Response, onEvent: (event: ChatEvent) => voi
   if (!finished) throw new Error("Kết nối bị gián đoạn. Hãy xem lại hội thoại trước khi gửi lại.");
 }
 
-function ChatOrder({ order, shop }: { order: Order; shop: boolean }) {
+function ChatOrder({ order, shop, busy, submitting, onSubmit }: {
+  order: Order; shop: boolean; busy: boolean; submitting: boolean; onSubmit: () => void;
+}) {
+  const needsReview = shop && order.status === "CUSTOMER_DRAFT";
   const paymentId = shop && order.status === "PAYMENT_PENDING" ? order.paymentId : undefined;
   const [qr, setQr] = useState<{ id: string; image: string }>();
   useEffect(() => {
@@ -59,12 +62,19 @@ function ChatOrder({ order, shop }: { order: Order; shop: boolean }) {
   return <section className="chat-order" aria-label="Đơn hàng trong hội thoại">
     <div className="section-head"><strong>{order.code}</strong><Status value={order.status} /></div>
     <Lines items={order.items} />
+    {needsReview && <>
+      <div className="chat-order-detail"><span>Tên nhận đồ</span><span>{order.customerName}</span></div>
+      {order.note && <div className="chat-order-detail"><span>Ghi chú</span><span>{order.note}</span></div>}
+    </>}
     {order.discount > 0 && <><div className="chat-price"><span>Tiền hàng</span><span>{money(order.subtotal)}</span></div>
       <div className="chat-price"><span>Giảm {order.promotionCode}</span><span>−{money(order.discount)}</span></div></>}
     <div className="total-row"><strong>Tổng tiền</strong><strong>{money(order.total)}</strong></div>
     {paymentId && qr?.id === paymentId && <img className="chat-qr" src={qr.image} width="132" height="132" alt="Mã QR thanh toán mô phỏng" />}
     <div className="chat-order-links">
-      {shop && <Link href={`/track/${order.id}`} className="text-link">Theo dõi đơn</Link>}
+      {needsReview && <button type="button" className="button block" disabled={busy} onClick={onSubmit}>
+        <Send size={16} aria-hidden="true" /> {submitting ? "Đang gửi đơn…" : "Gửi đơn cho quán"}
+      </button>}
+      {shop && !needsReview && <Link href={`/track/${order.id}`} className="text-link">Theo dõi đơn</Link>}
       {!shop && <Link href="/inbox" className="text-link">Mở hộp đơn</Link>}
       {order.paymentId && order.status === "PAYMENT_PENDING" && <Link href={`/pay/${order.paymentId}`} className="button">Mở QR thanh toán</Link>}
     </div>
@@ -130,9 +140,10 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
   const [progress, setProgress] = useState("");
   const [problem, setProblem] = useState("");
   const [ready, setReady] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [request, setRequest] = useState<"message" | "order" | null>(null);
   const [cartDialog, setCartDialog] = useState(false);
   const active = useRef<AbortController | null>(null);
+  const requestVersion = useRef(0);
   const history = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -154,9 +165,10 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     async function refresh() {
       if (document.hidden || active.current || checking) return;
       checking = true;
+      const version = requestVersion.current;
       try {
         const value = await api<ChatState>(endpoint, "GET", undefined, controller.signal);
-        if (!controller.signal.aborted && !active.current) setState(value);
+        if (!controller.signal.aborted && version === requestVersion.current) setState(value);
       } catch { /* Keep the visible state until the next poll. */ }
       finally { checking = false; }
     }
@@ -177,8 +189,9 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     if (!ready || !message || active.current) return;
     const controller = new AbortController();
     active.current = controller;
+    requestVersion.current += 1;
     const id = crypto.randomUUID();
-    setSending(true);
+    setRequest("message");
     setDraft("");
     setReply("");
     setProgress("");
@@ -203,7 +216,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
           case "order":
             shownOrder = update.order;
             setState(value => ({ ...value, order: update.order }));
-            if (!seller) saveLastOrder(update.order.id);
+            if (!seller && update.order.status !== "CUSTOMER_DRAFT") saveLastOrder(update.order.id);
             break;
           case "cart": setCart(update.items); cartChanged = true; break;
           case "error": setProblem(update.message); break;
@@ -222,7 +235,34 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
         setState(value => ({ ...value, messages: value.messages.filter(item => item.id !== id) }));
       }
     } finally {
-      if (active.current === controller) { active.current = null; setSending(false); setProgress(""); }
+      if (active.current === controller) { active.current = null; setRequest(null); setProgress(""); }
+    }
+  }
+
+  async function submitOrder() {
+    const order = state.order;
+    if (seller || !ready || active.current || order?.status !== "CUSTOMER_DRAFT") return;
+    const controller = new AbortController();
+    active.current = controller;
+    requestVersion.current += 1;
+    setRequest("order");
+    setProblem("");
+    try {
+      const submitted = await api<{ order: Order }>(`${endpoint}/orders/${order.id}/submit`, "POST", { version: order.version }, controller.signal);
+      setState(value => ({ ...value, order: submitted.order }));
+      saveLastOrder(submitted.order.id);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const stored = await api<ChatState>(endpoint, "GET", undefined, controller.signal).catch(() => null);
+      if (controller.signal.aborted) return;
+      if (stored) setState(stored);
+      if (stored?.order?.id === order.id && stored.order.status !== "CUSTOMER_DRAFT") {
+        saveLastOrder(order.id);
+      } else {
+        setProblem(errorMessage(error));
+      }
+    } finally {
+      if (active.current === controller) { active.current = null; setRequest(null); }
     }
   }
 
@@ -243,10 +283,11 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
           <span>{item.name}{item.estimate && <small className="nutrition-note">{nutritionLabel(item.estimate)}</small>}</span>
           <strong>{item.available ? money(item.price) : "Hết hàng"}</strong>
         </li>)}</ul>}
-        {state.order && seller && <ChatOrder order={state.order} shop={false} />}
+        {state.order && <ChatOrder order={state.order} shop={!seller} busy={!ready || request !== null}
+          submitting={request === "order"} onSubmit={() => { void submitOrder(); }} />}
         {cartDialog && <CartUpdated onClose={() => setCartDialog(false)} />}
       </div>
-      {sending && <p className="chat-progress" role="status">{progress || "Đang trả lời…"}</p>}
+      {request === "message" && <p className="chat-progress" role="status">{progress || "Đang trả lời…"}</p>}
       {problem && <p className="alert chat-alert" role="alert">{problem}</p>}
       <form className="chat-form" onSubmit={send}>
         <label className="chat-input">Tin nhắn<textarea rows={2} value={draft} maxLength={1600} enterKeyHint="send"
@@ -258,11 +299,11 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
             event.preventDefault();
             if (!event.repeat) event.currentTarget.form?.requestSubmit();
           }} /></label>
-        <div className="chat-buttons">
+        <div className="chat-buttons">
           {dictation.supported && <button type="button" className={`button secondary chat-mic${dictation.listening ? " listening" : ""}`} onClick={dictation.toggle}
             aria-pressed={dictation.listening} aria-label={dictation.listening ? "Dừng ghi âm" : "Nhập bằng giọng nói"}>
             {dictation.listening ? <Square size={16} /> : <Mic size={16} />}</button>}
-          <button className="button" type="submit" disabled={!ready || sending || !draft.trim()}><Send size={16} /> Gửi</button>
+          <button className="button" type="submit" disabled={!ready || request !== null || !draft.trim()}><Send size={16} /> Gửi</button>
         </div>
       </form>
     </section>
