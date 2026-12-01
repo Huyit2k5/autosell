@@ -26,6 +26,9 @@ function draftReply(order: Order) {
 
 function decide(request: FixtureRequest): Step {
   const history = request.messages;
+  if (request.system?.some(part => part.text?.includes("Viết bản tin đầu ngày"))) {
+    return { text: "- Bản tin thử nghiệm từ trợ lý. - Việc nên làm: kiểm tra tồn kho trước giờ cao điểm." };
+  }
   const lastUser = history.findLastIndex(message => message.role === "user" && message.content.some(part => part.text));
   const userText = history[lastUser]?.content.map(part => part.text ?? "").join(" ") ?? "";
   const userInput = normalize(userText);
@@ -47,6 +50,12 @@ function decide(request: FixtureRequest): Step {
   const enabled = (name: string) => request.toolConfig?.tools?.some(entry => entry.toolSpec.name === name);
   // Customers fill their cart; sellers still save a draft order.
   const writeTool = enabled("set_cart") ? "set_cart" : "create_draft_order";
+  if (input.startsWith("nho giup em ") && enabled("remember_preference")) {
+    const saved = output("remember_preference") as { saved?: string } | undefined;
+    if (saved?.saved) return { text: `Em đã ghi nhớ: ${saved.saved}.` };
+    if (used.some(call => call.name === "remember_preference")) return { text: "Em chưa lưu được ghi nhớ này." };
+    return { name: "remember_preference", input: { note: userText.replace(/^nhớ giúp em\s*/i, "").trim() } };
+  }
   if (input.trim() === "cho anh 1 ly tra dao di") {
     const attempts = outputs.filter(({ call }) => call.name === writeTool);
     const written = attempts.find(({ result }) => result?.order || result?.cart)?.result;

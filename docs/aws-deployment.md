@@ -54,3 +54,7 @@ docker compose up -d --no-build
 ```
 
 Kiểm tra URL HTTPS, endpoint `/api/shop/quan-ha/menu` và luồng chat tới thanh toán. Chạy smoke test trong container trên VM để kiểm chứng model và khóa API đã cấu hình. PostgreSQL lưu trên named volume. Đơn chat trừ kho khi cửa hàng duyệt thành công. Sự kiện thanh toán hợp lệ chỉ cập nhật trạng thái và ghi doanh thu một lần.
+
+## Tự động deploy
+
+Để mỗi lần push vào `main` tự kiểm thử và triển khai lên máy này, xem [ci-cd.md](./ci-cd.md).

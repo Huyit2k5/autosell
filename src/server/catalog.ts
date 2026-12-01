@@ -128,7 +128,7 @@ export async function adjustStock(storeId: string, actorId: string, id: string, 
 export async function storeForSeller(id: string): Promise<StoreSettingsData> {
   const [store] = await db.select().from(stores).where(eq(stores.id, id));
   if (!store) throw new AppError(404, "Không tìm thấy cửa hàng.");
-  return { ...publicStore(store), deliveryPolicy: store.deliveryPolicy, returnsPolicy: store.returnsPolicy };
+  return { ...publicStore(store), deliveryPolicy: store.deliveryPolicy, returnsPolicy: store.returnsPolicy, autoConfirmMax: store.autoConfirmMax };
 }
 
 export async function storeFaq(storeId: string, topic: z.infer<typeof faqTopic>) {
@@ -148,5 +148,5 @@ export async function storeFaq(storeId: string, topic: z.infer<typeof faqTopic>)
 export async function updateStore(id: string, input: z.infer<typeof settings>) {
   const [store] = await db.update(stores).set(input).where(eq(stores.id, id)).returning();
   if (!store) throw new AppError(404, "Không tìm thấy cửa hàng.");
-  return { ...publicStore(store), deliveryPolicy: store.deliveryPolicy, returnsPolicy: store.returnsPolicy };
+  return { ...publicStore(store), deliveryPolicy: store.deliveryPolicy, returnsPolicy: store.returnsPolicy, autoConfirmMax: store.autoConfirmMax };
 }

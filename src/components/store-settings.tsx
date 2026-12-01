@@ -17,7 +17,7 @@ export function StoreSettings({ initial }: { initial: StoreSettingsData }) {
     setProblem("");
     try {
       setForm(await api<StoreSettingsData>("/api/store/settings", "PATCH", {
-        ...form, deliveryPolicy: form.deliveryPolicy?.trim() || null, returnsPolicy: form.returnsPolicy?.trim() || null,
+        ...form, autoConfirmMax: form.autoConfirmMax || null, deliveryPolicy: form.deliveryPolicy?.trim() || null, returnsPolicy: form.returnsPolicy?.trim() || null,
       }));
       setMessage("Đã lưu thông tin cửa hàng.");
       router.refresh();
@@ -37,6 +37,9 @@ export function StoreSettings({ initial }: { initial: StoreSettingsData }) {
       <div className="setting-state"><label className="check-label"><input type="checkbox" checked={form.accepting}
         onChange={event => setForm({ ...form, accepting: event.target.checked })} /> Nhận đơn mới</label>
         <p>Quán vẫn xử lý các đơn đang chờ khi tạm dừng nhận đơn mới.</p></div>
+      <label>Tự xác nhận đơn nhỏ từ khách quen, tối đa (₫)<input type="number" inputMode="numeric" min={1000} max={5000000} step={1000} placeholder="Để trống để tắt"
+        value={form.autoConfirmMax ?? ""} onChange={event => setForm({ ...form, autoConfirmMax: event.target.value ? Number(event.target.value) : null })} />
+        <small>Chỉ đơn đặt từ menu, tối đa 5 ly, khách đã nhận đơn trước đó và còn đủ hàng. Đơn khác vẫn chờ nhân viên xác nhận.</small></label>
       {problem && <p className="alert" role="alert">{problem}</p>}
       {message && <p className="success" role="status">{message}</p>}
       <button className="button" disabled={busy}>{busy ? "Đang lưu…" : "Lưu cài đặt"}</button>

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import type { NextRequest, NextResponse } from "next/server";
 import { db } from "./db";
 import { AppError } from "./errors";
@@ -68,6 +68,20 @@ export async function guest(request: NextRequest, create = false) {
   const newToken = randomToken();
   const hash = tokenHash(newToken);
   await db.insert(guestSessions).values({ hash, expires: expiresIn(GUEST_AGE) });
+  return { hash, newToken };
+}
+
+// Signing in adopts the browser's anonymous session when it has no account yet, so earlier orders become part of the account's history.
+export async function linkGuest(accountId: string, currentHash?: string) {
+  if (currentHash) {
+    const adopted = await db.update(guestSessions).set({ accountId })
+      .where(and(eq(guestSessions.hash, currentHash), isNull(guestSessions.accountId), gt(guestSessions.expires, new Date())))
+      .returning({ hash: guestSessions.hash });
+    if (adopted.length) return { hash: currentHash, newToken: undefined };
+  }
+  const newToken = randomToken();
+  const hash = tokenHash(newToken);
+  await db.insert(guestSessions).values({ hash, expires: expiresIn(GUEST_AGE), accountId });
   return { hash, newToken };
 }
 

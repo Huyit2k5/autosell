@@ -12,6 +12,7 @@ import { db } from "../db";
 import { latestChatOrder, saveDraft, type ChatActor, type DraftQuote } from "../drafts";
 import { quoteCart } from "../orders";
 import { AppError } from "../errors";
+import { accountNote } from "../accounts";
 import { agentActions } from "../schema";
 import { conversationMessages, findConversation, finishRun, focusSellerOrder, startRun } from "./conversations";
 import { agentLimits, agentModel } from "./model";
@@ -118,10 +119,11 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
   const conversation = await findConversation(actor, true);
   if (!conversation) throw new AppError(503, "Chưa mở được hội thoại.");
   const cart = actor.kind === "CUSTOMER" ? currentCart : [];
-  const [latest, system, cartNote] = await Promise.all([
+  const [latest, system, cartNote, memoryNote] = await Promise.all([
     latestChatOrder(actor, conversation.id),
     Promise.resolve(readFileSync(join(process.cwd(), "src", "server", "agent", "prompts", `${actor.kind.toLowerCase()}.md`), "utf8")),
     cartNoteFor(actor, cart),
+    actor.kind === "CUSTOMER" ? accountNote(actor.storeId, actor.guestHash).catch(() => "") : "",
   ]);
   const run = await startRun(actor, conversation.id, requestId, model.modelId, message, limits.dailyTokens);
   const controller = new AbortController();
@@ -231,7 +233,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
 
         async function answerWithModel() {
           const history = await conversationMessages(conversation.id, 12);
-          let base = actor.kind === "SELLER" ? `${system}\nNgày hiện tại tại Việt Nam (YYYY-MM-DD): ${localDate()}.` : system + cartNote;
+          let base = actor.kind === "SELLER" ? `${system}\nNgày hiện tại tại Việt Nam (YYYY-MM-DD): ${localDate()}.` : system + cartNote + memoryNote;
           if (latest) base += `\nĐơn gần nhất của hội thoại (dữ liệu từ máy chủ): ${JSON.stringify({ id: latest.id, code: latest.code,
             version: latest.version, status: latest.status })}`;
           if (nutritionAdvice) base += `\nLượt này tư vấn theo giới hạn ${nutritionAdvice.maxKcal} kcal mỗi phần. Bắt đầu bằng search_products. Truyền đúng category từ danh sách công cụ (ví dụ "Trà trái cây") và options (ví dụ ít ngọt là sugar="less").${menuResolvesTopping

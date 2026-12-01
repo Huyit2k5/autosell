@@ -27,6 +27,11 @@ export function Checkout({ store, products }: { store: Store; products: Product[
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const [check, setCheck] = useState(0);
+  // A signed-in customer does not retype their name; typing before the reply arrives wins.
+  useEffect(() => {
+    api<{ account: { name: string } | null }>(`/api/shop/${STORE_SLUG}/account`)
+      .then(({ account }) => { if (account) setName(value => value || account.name); }).catch(() => { /* Guests just type a name. */ });
+  }, []);
   const [busy, setBusy] = useState(false);
   const savedRequest = useRef<{ data: string; id: string } | null>(null);
   const quote = quoteState?.version === cartVersion ? quoteState.value : null;

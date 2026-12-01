@@ -424,3 +424,16 @@ td small { display: block; color: var(--muted); }
   .storefront-chat { --chat-edge: max(12px, env(safe-area-inset-right)); --chat-bottom: max(12px, env(safe-area-inset-bottom)); --chat-toggle-size: 50px; }
   .storefront-chat.above-cart { --chat-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 66px); }
 }
+
+.account-panel h2 { font-size: 1.05rem; margin: 6px 0 2px; }
+.account-usuals { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.account-usuals li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.account-usuals span { color: var(--muted); flex: 1; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.daily-brief { margin-bottom: 18px; padding: 16px 20px; }
+.daily-brief h2 { display: flex; align-items: center; gap: 8px; font-size: 1.05rem; margin: 0 0 8px; }
+.brief-text { white-space: pre-line; margin: 0; }
+.usual-strip { margin-block: 18px; padding: 16px 20px; }
+.usual-strip h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.usual-strip ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.usual-strip li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }

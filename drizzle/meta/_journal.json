@@ -92,6 +92,27 @@
       "when": 1796100043757,
       "tag": "0012_recipe_nutrition",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796100750941,
+      "tag": "0013_customer_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796107025131,
+      "tag": "0014_customer_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796108261625,
+      "tag": "0015_auto_confirm_and_briefs",
+      "breakpoints": true
     }
   ]
 }

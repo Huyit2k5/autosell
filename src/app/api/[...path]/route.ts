@@ -5,10 +5,12 @@ import { localDate, STORE_NAME } from "@/lib/domain";
 import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, seller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
 import { conversationActions, getChatState } from "@/server/agent/conversations";
 import { openChat } from "@/server/agent/runner";
+import { accountOf, deleteNote, listNotes, registerAccount, signInAccount, usualDrinks } from "@/server/accounts";
 import { adjustStock, catalog, ingredientList, publicStore, saveIngredient, saveProduct, setToppingAvailability, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { submitCustomerDraft } from "@/server/drafts";
+import { dailyBrief } from "@/server/brief";
 import { AppError } from "@/server/errors";
-import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
+import { advanceOrder, autoConfirmOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
 import { paymentDetails, receivePaymentWebhook, retryPayment, simulatePayment } from "@/server/payment/service";
 import * as verify from "@/server/validation";
@@ -100,6 +102,37 @@ async function route(request: NextRequest, { params }: Context) {
           return response;
         }
       }
+      if (operation === "account") {
+        const store = await storeBySlug(id);
+        const current = await guest(request);
+        if (method === "GET" && !subId) {
+          const account = await accountOf(store.id, current?.hash);
+          const [usuals, notes] = account ? await Promise.all([usualDrinks(store.id, account.id), listNotes(account.id)]) : [[], []];
+          return respond({ account: account && { name: account.name, email: account.email }, usuals, notes });
+        }
+        if (method === "POST" && subId === "forget") {
+          const account = await accountOf(store.id, current?.hash);
+          if (!account) throw new AppError(401, "Bạn cần đăng nhập để tiếp tục.");
+          await deleteNote(account.id, verify.forgetNote.parse(await body(request)).noteId);
+          return respond({ ok: true });
+        }
+        if (method === "POST" && subId === "logout") {
+          const response = respond({ ok: true });
+          setCookie(response, GUEST_COOKIE, "", 0, request);
+          return response;
+        }
+        if (method === "POST" && (subId === "register" || subId === "login")) {
+          await limit(`account-network:${clientKey(request)}`, 20, 600);
+          const register = subId === "register";
+          const input = register ? verify.accountRegister.parse(await body(request)) : verify.accountSignIn.parse(await body(request));
+          await limit(`account-email:${input.email.toLowerCase()}`, 10, 600);
+          const result = register ? await registerAccount(store.id, verify.accountRegister.parse(input), current?.hash)
+            : await signInAccount(store.id, input, current?.hash);
+          const response = respond({ account: { name: result.account.name, email: result.account.email } }, subId === "register" ? 201 : 200);
+          if (result.session.newToken) setCookie(response, GUEST_COOKIE, result.session.newToken, GUEST_AGE, request);
+          return response;
+        }
+      }
       if (method === "POST" && operation === "quote" && !subId) {
         const input = await body(request);
         const { items, promotionCode, customerName } = Array.isArray(input) ? { items: verify.cart.parse(input), promotionCode: undefined, customerName: undefined } :
@@ -118,7 +151,10 @@ async function route(request: NextRequest, { params }: Context) {
           method === "GET" ? "Không tìm thấy đơn trong phiên này." : "Phiên đặt hàng đã hết hạn. Vui lòng tải lại báo giá.");
         if (method === "POST" && !subId) {
           await Promise.all([limit(`order-session:${session.hash}`, 15, 600), limit(`order-network:${clientKey(request)}`, 100, 600)]);
-          return respond(await placeOrder(id, session.hash, verify.checkout.parse(await body(request))), 201);
+          const placed = await placeOrder(id, session.hash, verify.checkout.parse(await body(request)));
+          // The rules never block an order: on any failure it simply waits for staff.
+          const confirmed = await autoConfirmOrder((await storeBySlug(id)).id, placed.id).catch(() => null);
+          return respond(confirmed ?? placed, 201);
         }
         if (method === "GET" && subId) return respond(await trackedOrder(id, verify.uuid.parse(subId), session.hash));
       }
@@ -216,6 +252,7 @@ async function route(request: NextRequest, { params }: Context) {
       const user = await requireSeller(request, true);
       return respond(await savePromotion(user.storeId, verify.promotionSettings.parse(await body(request))));
     }
+    if (area === "brief" && !id && method === "GET") return respond(await dailyBrief((await requireSeller(request, true)).storeId));
     if (area === "reports" && id === "daily" && !operation && method === "GET") {
       const user = await requireSeller(request, true);
       return respond(await dailyReport(user.storeId, verify.day.parse(request.nextUrl.searchParams.get("date") || localDate())));
