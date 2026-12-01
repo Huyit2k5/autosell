@@ -16,7 +16,7 @@ async function orderMilkTea(page: Page) {
   await page.getByRole("button", { name: "Chọn Trà sữa trân châu", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: /Thêm vào giỏ/ }).click();
   await page.getByRole("link", { name: /Xem giỏ/ }).click();
-  await page.getByLabel("Tên nhận đồ").fill("Vy");
+  await expect(page.getByLabel("Tên nhận đồ")).toHaveValue("Vy"); // Filled from the account; typing over it races the fill.
   await page.getByRole("button", { name: "Gửi đơn cho quán" }).click();
   await expect(page).toHaveURL(/\/track\//);
 }
