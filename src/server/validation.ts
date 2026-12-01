@@ -36,6 +36,9 @@ export const checkout = z.object({
   customerName, note: z.string().trim().max(200).default(""),
 });
 export const credentials = z.object({ email: z.email().max(254), password: z.string().min(1).max(200) });
+export const accountRegister = z.strictObject({ name: customerName, email: z.email().max(254), password: z.string().min(8).max(200) });
+export const forgetNote = z.strictObject({ noteId: uuid });
+export const accountSignIn = z.strictObject({ email: z.email().max(254), password: z.string().min(1).max(200) });
 export const transition = z.object({
   to: z.enum(["CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]),
   version: z.number().int().min(1),
@@ -120,6 +123,7 @@ export const settings = z.object({
   hours: z.string().trim().min(2).max(60), accepting: z.boolean(),
   deliveryPolicy: z.string().trim().min(1).max(2000).nullable().optional(),
   returnsPolicy: z.string().trim().min(1).max(2000).nullable().optional(),
+  autoConfirmMax: z.number().int().min(1000).max(5000000).nullable().optional(),
 });
 export const faqTopic = z.enum(["PICKUP", "HOURS", "DELIVERY", "RETURNS", "PAYMENT"]);
 export const day = z.iso.date();

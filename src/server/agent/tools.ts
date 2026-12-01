@@ -3,6 +3,7 @@ import { z } from "zod";
 import { cartItemFromOrder, CATEGORIES, localDate, MAX_TOPPINGS, normalize } from "../../lib/domain";
 import { estimateNutrition, nutritionBreakdown, type NutritionEstimate } from "../../lib/nutrition";
 import { searchProducts } from "../../lib/product-search";
+import { accountOf, addNote } from "../accounts";
 import { catalog, ingredientList, storeFaq } from "../catalog";
 import { getCustomer } from "../customers";
 import { latestChatOrder, saveDraft, type ChatActor, type DraftQuote } from "../drafts";
@@ -157,6 +158,13 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
       z.strictObject({ items: cart }), async ({ items }) => {
         const result = await quoteCart(actor.slug, items, undefined, pricingCustomer({}));
         return { cart: items, lines: result.items, total: result.total, accepting: result.accepting, warnings: result.warnings };
+      }),
+    remember_preference: define("remember_preference", "Lưu một điều khách dặn về khẩu vị hoặc thói quen lâu dài (ví dụ \"ít ngọt\", \"không uống đồ có sữa\", \"dị ứng đậu phộng\") để lần sau nhớ. Chỉ gọi khi khách tự nói điều đó hoặc nhờ nhớ, mỗi lần một ý ngắn viết ở ngôi thứ ba. Chỉ khách đã đăng nhập mới lưu được.",
+      z.strictObject({ note: z.string().trim().min(3).max(120).describe("Một ý ngắn, ví dụ: Không uống đồ có sữa") }), async ({ note }) => {
+        if (actor.kind !== "CUSTOMER") throw new AppError(403, "Chỉ khách mới có ghi nhớ sở thích.");
+        const account = await accountOf(actor.storeId, actor.guestHash);
+        if (!account) throw new AppError(403, "Khách chưa đăng nhập nên chưa lưu được. Mời khách đăng nhập ở trang Tài khoản.");
+        return addNote(account.id, note);
       }),
     update_draft_order: define("update_draft_order", "Sửa đơn nháp theo mã và phiên bản từ get_order. Chọn quantityChange để đổi số lượng một dòng, toppingChange để đổi topping một dòng, hoặc items để sửa cả giỏ. Đổi một dòng giữ mọi lựa chọn khác. Khi gửi items, bỏ qua promotionCode để giữ mã hoặc dùng null để bỏ mã.",
       draftInput.extend({ reference, expectedVersion: z.number().int().min(1), items: cart.optional(),

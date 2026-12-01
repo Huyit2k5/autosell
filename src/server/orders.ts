@@ -202,7 +202,7 @@ export function lockCartProducts(tx: Transaction, storeId: string, ids: string[]
     .orderBy(asc(products.id)).for("share");
 }
 
-export async function moveStock(tx: Transaction, storeId: string, actorId: string, id: string, take: boolean) {
+export async function moveStock(tx: Transaction, storeId: string, actorId: string | null, id: string, take: boolean) {
   const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, id));
   const counts = quantities(items);
   if (take) {
@@ -257,6 +257,36 @@ export async function advanceOrder(storeId: string, actorId: string, id: string,
     if (input.to === "COMPLETED" && order.source === "MENU") await tx.insert(payments).values({ orderId: id, actorId, amount: order.total });
     const reason = input.to === "CANCELLED" ? input.reason! : null;
     const updated = await recordOrderStatus(tx, order, input.to, actorId, reason);
+    return (await hydrateOrders([updated], tx))[0];
+  });
+}
+
+export const AUTO_CONFIRM_MAX_CUPS = 5;
+
+// Plain rules, no model: a small menu order from a customer who has already collected an order is confirmed by the system.
+// A null actor marks the system in order_events and stock movements. Anything that does not pass stays for staff, as before.
+export async function autoConfirmOrder(storeId: string, id: string) {
+  return db.transaction(async tx => {
+    const [store] = await tx.select().from(stores).where(eq(stores.id, storeId)).for("share");
+    if (!store?.accepting || !store.autoConfirmMax) return null;
+    const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), eq(orders.storeId, storeId))).for("update");
+    if (!order || order.source !== "MENU" || order.status !== "PENDING_CONFIRMATION" || order.total > store.autoConfirmMax) return null;
+    const lines = await tx.select({ quantity: orderItems.quantity }).from(orderItems).where(eq(orderItems.orderId, id));
+    if (lines.reduce((sum, line) => sum + line.quantity, 0) > AUTO_CONFIRM_MAX_CUPS) return null;
+    const [session] = await tx.select({ accountId: guestSessions.accountId }).from(guestSessions).where(eq(guestSessions.hash, order.guestHash!));
+    const sameCustomer = session?.accountId
+      ? inArray(orders.guestHash, tx.select({ hash: guestSessions.hash }).from(guestSessions).where(eq(guestSessions.accountId, session.accountId)))
+      : eq(orders.guestHash, order.guestHash!);
+    const [returning] = await tx.select({ id: orders.id }).from(orders)
+      .where(and(eq(orders.storeId, storeId), eq(orders.status, "COMPLETED"), sameCustomer)).limit(1);
+    if (!returning) return null;
+    // A nested transaction is a savepoint, so a shortfall on the second product undoes the first product's deduction.
+    try { await tx.transaction(inner => moveStock(inner, storeId, null, id, true)); }
+    catch (error) {
+      if (error instanceof AppError) return null; // Short on stock or a topping gone: staff decide.
+      throw error;
+    }
+    const updated = await recordOrderStatus(tx, order, "CONFIRMED", null);
     return (await hydrateOrders([updated], tx))[0];
   });
 }

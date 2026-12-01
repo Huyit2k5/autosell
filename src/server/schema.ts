@@ -21,6 +21,8 @@ export const stores = pgTable("stores", {
   accepting: boolean().default(true).notNull(),
   deliveryPolicy: text("delivery_policy"),
   returnsPolicy: text("returns_policy"),
+  // Menu orders up to this total (VND) from returning customers are confirmed by code, not by staff. Null turns it off.
+  autoConfirmMax: integer("auto_confirm_max"),
 });
 export const users = pgTable("users", {
   id: uuid().defaultRandom().primaryKey(),
@@ -35,9 +37,25 @@ export const sellerSessions = pgTable("seller_sessions", {
   userId: uuid("user_id").notNull().references(() => users.id),
   expires: timestamp({ withTimezone: true }).notNull(),
 });
+export const customerAccounts = pgTable("customer_accounts", {
+  id: uuid().defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id),
+  email: text().notNull(),
+  name: text().notNull(),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: created(),
+}, t => [unique().on(t.storeId, t.email)]);
+export const customerNotes = pgTable("customer_notes", {
+  id: uuid().defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull().references(() => customerAccounts.id, { onDelete: "cascade" }),
+  note: text().notNull(),
+  createdAt: created(),
+}, t => [unique().on(t.accountId, t.note), index().on(t.accountId, t.createdAt), check("customer_note_length", sql`char_length(${t.note}) between 3 and 120`)]);
 export const guestSessions = pgTable("guest_sessions", {
   hash: text().primaryKey(),
   expires: timestamp({ withTimezone: true }).notNull(),
+  // A signed-in customer's sessions all point at one account; that link is what lets order history become memory.
+  accountId: uuid("account_id").references(() => customerAccounts.id),
 });
 export const customers = pgTable("customers", {
   id: uuid().defaultRandom().primaryKey(),
@@ -221,13 +239,21 @@ export const inventoryMovements = pgTable("inventory_movements", {
   id: uuid().defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id),
   orderId: uuid("order_id").references(() => orders.id),
-  actorId: uuid("actor_id").notNull().references(() => users.id),
+  actorId: uuid("actor_id").references(() => users.id),
   kind: text().notNull(),
   delta: integer().notNull(),
   reason: text(),
   requestKey: uuid("request_key").unique(),
   createdAt: created(),
 }, t => [unique().on(t.orderId, t.productId, t.kind)]);
+export const dailyBriefs = pgTable("daily_briefs", {
+  id: uuid().defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id),
+  day: text().notNull(),
+  facts: jsonb().$type<Record<string, unknown>>().notNull(),
+  summary: text().notNull(),
+  createdAt: created(),
+}, t => [unique().on(t.storeId, t.day)]);
 export const payments = pgTable("payments", {
   id: uuid().defaultRandom().primaryKey(),
   orderId: uuid("order_id").notNull().references(() => orders.id),

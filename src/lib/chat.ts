@@ -6,7 +6,7 @@ export const CHAT_TOOL_LABELS: Readonly<Record<string, string>> = {
   get_applicable_promotions: "Tìm mã giảm giá", calculate_cart: "Tính tiền", create_draft_order: "Chuẩn bị đơn",
   update_draft_order: "Cập nhật đơn", get_order: "Đọc trạng thái đơn", get_sales_summary: "Đọc báo cáo",
   recommend_combos: "Tìm combo theo ngân sách", get_customer: "Tra khách và lịch sử mua",
-  get_store_faq: "Đọc thông tin cửa hàng", get_nutrition_breakdown: "Xem calo từng nguyên liệu", set_cart: "Cập nhật giỏ hàng",
+  get_store_faq: "Đọc thông tin cửa hàng", get_nutrition_breakdown: "Xem calo từng nguyên liệu", set_cart: "Cập nhật giỏ hàng", remember_preference: "Ghi nhớ sở thích",
   unknown_tool: "Yêu cầu công cụ ngoài phạm vi",
 };
 

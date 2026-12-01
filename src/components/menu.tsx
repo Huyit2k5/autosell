@@ -9,6 +9,7 @@ import { addToCart, useCart } from "./cart-store";
 import { Empty } from "./common";
 import { ShopFooter, ShopHeader } from "./shop-shell";
 import { StorefrontChat } from "./storefront-chat";
+import { UsualStrip } from "./usuals";
 
 const categories = [CupSoda, GlassWater, Coffee, Leaf, GlassWater, CakeSlice];
 
@@ -109,6 +110,7 @@ export function Menu({ store, products }: { store: Store; products: Product[] })
           <a className="button" href="#menu">Xem thực đơn</a>
         </div>
       </section>
+      <UsualStrip />
       <aside className="pickup-strip" aria-label="Thông tin nhận đồ">
         <div><span className="pickup-icon"><MapPin size={20} /></span><span><strong>Nhận tại quầy</strong><small>{store.address}</small></span></div>
         <div><span className="pickup-icon"><Clock3 size={20} /></span><span><strong>Giờ tham khảo</strong><small>{store.hours}</small></span></div>
