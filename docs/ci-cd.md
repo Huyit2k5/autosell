@@ -21,6 +21,7 @@ docker compose exec -T db pg_dump -U quanha quanha > backup.sql
 Trên AWS console, vùng **Singapore**, mở CloudFormation, bấm **Create stack, With new resources**, tải lên `infra/aws/cicd.yml`:
 - `GitHubRepo`: `Huyit2k5/autosell` (phân biệt hoa thường).
 - `GitHubBranch`: `main`.
+- `GitHubSubject`: lấy bằng `gh api repos/Huyit2k5/autosell/actions/oidc/customization/sub --jq .sub_claim_prefix` (dạng `repo:Huyit2k5@<id>/autosell@<id>`). Bắt buộc khi repo dùng subject bất biến (`use_immutable_subject: true`), nếu để trống job deploy báo `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Repo cũ không bật chế độ này thì để trống.
 - `InstanceId`: mã `i-...` của máy EC2 hiện tại (EC2, Instances).
 - `CreateGitHubOidcProvider`: để `true`. Nếu tài khoản đã có OIDC provider của GitHub và lỗi báo đã tồn tại, đặt `false` và điền ARN vào `ExistingGitHubOidcProviderArn`.
 - Ở bước cuối, tick ô **I acknowledge that AWS CloudFormation might create IAM resources**.
