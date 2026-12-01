@@ -21,17 +21,17 @@ test("lọc theo calo và cập nhật kcal theo mức đường, topping và gi
   await expect(page.getByRole("heading", { name: "Trà đào", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Chọn Trà đào", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText(/135 kcal.*dữ liệu demo/)).toBeVisible();
+  await expect(dialog.getByText(/135 kcal.*ước tính/)).toBeVisible();
   await dialog.getByText("Ít ngọt", { exact: true }).click();
   await expect(dialog.getByText(/115 kcal/)).toBeVisible();
   await dialog.locator(".choices label").filter({ hasText: "Thạch dừa" }).click();
-  await expect(dialog.getByText(/145 kcal.*dữ liệu demo/)).toBeVisible();
+  await expect(dialog.getByText(/145 kcal.*ước tính/)).toBeVisible();
   await dialog.getByRole("button", { name: /Thêm vào giỏ.*37.000/ }).click();
   await page.getByRole("button", { name: "Chọn Bánh flan", exact: true }).click();
   await dialog.getByRole("button", { name: /Thêm vào giỏ.*20.000/ }).click();
   await page.getByRole("link", { name: /Xem giỏ/ }).click();
   await expect(page.locator(".total-row")).toContainText("57.000");
-  await expect(page.getByText(/Cả giỏ 280 kcal.*dữ liệu demo/)).toBeVisible();
+  await expect(page.getByText(/Cả giỏ 280 kcal.*ước tính/)).toBeVisible();
 });
 
 test("topping chỉ xuất hiện trên đúng ly trong giỏ và phiếu pha chế", async ({ browser }, info) => {
@@ -319,4 +319,41 @@ test("chủ quán chỉnh menu, tạm dừng nhận đơn và hủy đơn trư�
     await counter.request.patch("/api/store/settings", { headers: { Origin: baseURL }, data: original });
     await Promise.all([seller.close(), shopper.close()]);
   }
+});
+
+test("chủ quán khai báo công thức và calo tự cập nhật khi đổi nguyên liệu", async ({ page }) => {
+  const stamp = Date.now();
+  const sku = `RC${stamp}`;
+  const code = `sua-${stamp}`;
+  await signIn(page, owner);
+  await page.getByRole("link", { name: "Sản phẩm" }).click();
+  await page.getByText(/Nguyên liệu và calo/).click();
+  await page.getByLabel("Tên", { exact: true }).fill("Sữa thử công thức");
+  await page.getByLabel("Mã", { exact: true }).fill(code);
+  await page.getByLabel("Kcal mỗi 100 g/ml").fill("60");
+  await page.getByRole("button", { name: "Lưu nguyên liệu" }).click();
+  await expect(page.getByRole("row").filter({ hasText: code })).toContainText("60");
+
+  await page.getByRole("button", { name: "Thêm món" }).click();
+  await page.getByLabel("Mã SKU").fill(sku);
+  await page.getByLabel("Tên món").fill("Món thử công thức");
+  await page.getByLabel("Giá (₫)", { exact: true }).fill("30000");
+  await page.getByLabel("Hiện món trong thực đơn").uncheck();
+  await page.getByRole("button", { name: "Thêm nguyên liệu vào công thức" }).click();
+  await page.getByRole("combobox", { name: "Nguyên liệu", exact: true }).selectOption(code);
+  await page.getByLabel("Gram · Mỗi phần").fill("250");
+  await expect(page.getByText("Mỗi phần: 150 kcal")).toBeVisible();
+  await page.getByRole("button", { name: "Lưu món" }).click();
+  await expect(page.getByRole("row").filter({ hasText: sku })).toContainText("Đang ẩn");
+  const kcal = async () => {
+    const items: Product[] = await (await page.request.get("/api/products")).json();
+    return items.find(item => item.sku === sku)?.nutrition?.profiles.map(profile => profile.kcal);
+  };
+  expect(await kcal()).toEqual([150]);
+
+  await page.getByRole("row").filter({ hasText: code }).getByRole("button", { name: "Sửa" }).click();
+  await page.getByLabel("Kcal mỗi 100 g/ml").fill("100");
+  await page.getByRole("button", { name: "Lưu nguyên liệu" }).click();
+  await expect(page.getByRole("row").filter({ hasText: code })).toContainText("100");
+  expect(await kcal()).toEqual([250]);
 });

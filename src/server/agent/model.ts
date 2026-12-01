@@ -1,11 +1,7 @@
-import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
 import { AppError } from "../errors";
-
-const credentials = fromNodeProviderChain();
 
 function requiredSetting(name: string) {
   const value = process.env[name]?.trim();
@@ -23,21 +19,16 @@ function compatibleBaseURL() {
 }
 
 export function agentModel() {
-  const provider = process.env.LLM_PROVIDER?.trim().toLowerCase() || "bedrock";
-  const fixturePort = Number(process.env.AUTOSELL_BEDROCK_FIXTURE_PORT);
+  const provider = process.env.LLM_PROVIDER?.trim().toLowerCase() || "openai-compatible";
+  const fixturePort = Number(process.env.AUTOSELL_MODEL_FIXTURE_PORT);
   const origin = URL.parse(process.env.APP_ORIGIN || "");
   if (Number.isInteger(fixturePort) && fixturePort > 0 && fixturePort < 65536 && origin &&
     ["localhost", "127.0.0.1"].includes(origin.hostname)) {
-    return createAmazonBedrock({
-      region: "us-east-1", baseURL: `http://127.0.0.1:${fixturePort}`,
-      apiKey: "local-fixture-only",
-    })("autosell-bedrock-fixture");
+    return createOpenAICompatible({ name: "openai-compatible", baseURL: `http://127.0.0.1:${fixturePort}`,
+      apiKey: "local-fixture-only", includeUsage: true })("autosell-model-fixture");
   }
 
   switch (provider) {
-    case "bedrock":
-      return createAmazonBedrock({ region: process.env.AWS_REGION?.trim() || "ap-southeast-1",
-        apiKey: process.env.AWS_BEARER_TOKEN_BEDROCK?.trim(), credentialProvider: credentials })(requiredSetting("BEDROCK_MODEL_ID"));
     case "openai":
       return createOpenAI({ apiKey: requiredSetting("OPENAI_API_KEY") }).chat(requiredSetting("OPENAI_MODEL_ID"));
     case "gemini":
@@ -46,7 +37,7 @@ export function agentModel() {
       return createOpenAICompatible({ name: "openai-compatible", baseURL: compatibleBaseURL(),
         apiKey: requiredSetting("OPENAI_COMPATIBLE_API_KEY"), includeUsage: true })(requiredSetting("OPENAI_COMPATIBLE_MODEL_ID"));
     default:
-      throw new AppError(503, "LLM_PROVIDER phải là bedrock, openai, gemini hoặc openai-compatible.");
+      throw new AppError(503, "LLM_PROVIDER phải là openai, gemini hoặc openai-compatible.");
   }
 }
 

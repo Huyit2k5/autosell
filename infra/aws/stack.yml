@@ -12,10 +12,6 @@ Parameters:
     Type: String
     AllowedPattern: '^(?:[0-9]{1,3}\.){3}[0-9]{1,3}/32$'
     Description: Public IPv4 address of the SSH administrator, as a CIDR with /32.
-  BedrockResourceArns:
-    Type: CommaDelimitedList
-    AllowedPattern: '^arn:aws:bedrock:[a-z0-9-]+:[0-9]*:(foundation-model|inference-profile|application-inference-profile)/[A-Za-z0-9.:/-]+$'
-    Description: ARNs for the chosen model, or the inference profile and its destination models.
   Arm64Ami:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
@@ -34,27 +30,6 @@ Resources:
         - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref AdminCidr }
         - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: '0.0.0.0/0' }
         - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: '0.0.0.0/0' }
-  BedrockRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal: { Service: ec2.amazonaws.com }
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: InvokeSelectedBedrockModel
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
-                Resource: !Ref BedrockResourceArns
-  InstanceProfile:
-    Type: AWS::IAM::InstanceProfile
-    Properties:
-      Roles: [!Ref BedrockRole]
   LaunchTemplate:
     Type: AWS::EC2::LaunchTemplate
     Properties:
@@ -63,7 +38,6 @@ Resources:
         InstanceType: t4g.small
         KeyName: !Ref SshKeyName
         CreditSpecification: { CpuCredits: standard }
-        IamInstanceProfile: { Name: !Ref InstanceProfile }
         MetadataOptions: { HttpEndpoint: enabled, HttpTokens: required, HttpPutResponseHopLimit: 2 }
         NetworkInterfaces:
           - DeviceIndex: 0

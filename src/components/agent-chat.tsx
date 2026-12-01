@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { Bot, MessageCircle, Send } from "lucide-react";
+import { Bot, MessageCircle, Mic, Send, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct, type ChatState } from "@/lib/chat";
 import { api, errorMessage } from "@/lib/client";
 import { money, type Order } from "@/lib/domain";
 import { nutritionLabel } from "@/lib/nutrition";
 import { Lines, Status } from "./common";
-import { saveLastOrder } from "./cart-store";
+import { currentCart, saveLastOrder, setCart, useCart } from "./cart-store";
 
 const blank: ChatState = { conversationId: null, messages: [], order: null };
 const actionStatus: Record<ChatAction["status"], string> = {
@@ -79,11 +81,59 @@ function ChatOrder({ order, shop, busy, submitting, onSubmit }: {
   </section>;
 }
 
+// Browser speech recognition (Chrome, Edge, Safari); the audio goes to the browser vendor, and the button is hidden elsewhere.
+interface Recognizer { lang: string; interimResults: boolean; start(): void; stop(): void; onend: (() => void) | null; onerror: (() => void) | null;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null }
+function useDictation(onText: (text: string) => void) {
+  const [supported, setSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const recognizer = useRef<Recognizer | null>(null);
+  const latest = useRef(onText);
+  latest.current = onText;
+  useEffect(() => {
+    const Ctor = (window as unknown as { SpeechRecognition?: new () => Recognizer; webkitSpeechRecognition?: new () => Recognizer });
+    setSupported(Boolean(Ctor.SpeechRecognition ?? Ctor.webkitSpeechRecognition));
+    return () => recognizer.current?.stop();
+  }, []);
+  function toggle() {
+    if (listening) { recognizer.current?.stop(); return; }
+    const Ctor = (window as unknown as { SpeechRecognition?: new () => Recognizer; webkitSpeechRecognition?: new () => Recognizer });
+    const next = new (Ctor.SpeechRecognition ?? Ctor.webkitSpeechRecognition!)();
+    next.lang = "vi-VN";
+    next.interimResults = false;
+    next.onresult = event => latest.current(Array.from(event.results, row => row[0].transcript).join(" ").trim());
+    next.onend = next.onerror = () => { setListening(false); recognizer.current = null; };
+    recognizer.current = next;
+    setListening(true);
+    next.start();
+  }
+  return { supported, listening, toggle };
+}
+
+// Replies are Markdown (tables, bold); raw HTML is never rendered and images are dropped.
+function Reply({ text }: { text: string }) {
+  return <div className="chat-message chat-markdown"><Markdown remarkPlugins={[remarkGfm]} disallowedElements={["img"]}>{text}</Markdown></div>;
+}
+
+// Sits at the end of the chat log (not a modal), so the conversation stays visible.
+function CartUpdated({ onClose }: { onClose: () => void }) {
+  const count = useCart().reduce((sum, item) => sum + item.quantity, 0);
+  return <section className="chat-cart-notice" aria-label="Giỏ hàng đã cập nhật">
+    <strong>Đã cập nhật giỏ hàng · {count} ly</strong>
+    <p>Kiểm tra món, nhập tên nhận đồ rồi gửi đơn cho quán ở trang giỏ hàng.</p>
+    <div className="chat-order-links">
+      <button type="button" className="button secondary" onClick={onClose}>Mua tiếp</button>
+      <Link className="button" href="/cart" onClick={onClose}>Về giỏ hàng</Link>
+    </div>
+  </section>;
+}
+
 export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: string; sellerRole?: "STAFF" | "OWNER"; visible?: boolean }) {
   const seller = sellerRole !== undefined;
   const owner = sellerRole === "OWNER";
   const [state, setState] = useState(blank);
   const [draft, setDraft] = useState("");
+  const dictation = useDictation(text => setDraft(value => (value ? value.trimEnd() + " " : "") + text));
   const [reply, setReply] = useState("");
   const [products, setProducts] = useState<ChatProduct[]>([]);
   const [actions, setActions] = useState<ChatAction[]>([]);
@@ -91,6 +141,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
   const [problem, setProblem] = useState("");
   const [ready, setReady] = useState(false);
   const [request, setRequest] = useState<"message" | "order" | null>(null);
+  const [cartDialog, setCartDialog] = useState(false);
   const active = useRef<AbortController | null>(null);
   const requestVersion = useRef(0);
   const history = useRef<HTMLDivElement>(null);
@@ -130,7 +181,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
   useEffect(() => {
     const element = history.current;
     if (visible && element) element.scrollTop = element.scrollHeight;
-  }, [state.messages, reply, products, orderId, orderStatus, visible]);
+  }, [state.messages, reply, products, orderId, orderStatus, visible, cartDialog]);
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,12 +197,15 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     setProgress("");
     setProblem("");
     setProducts([]);
+    setCartDialog(false);
     setState(value => ({ ...value, messages: [...value.messages, { id, role: "USER", content: message }] }));
     let accepted = false;
     let shownOrder: Order | undefined;
+    let cartChanged = false;
     try {
+      const cart = seller ? [] : currentCart();
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message }), signal: controller.signal });
+        body: JSON.stringify({ message, ...(cart.length ? { cart } : {}) }), signal: controller.signal });
       accepted = response.ok;
       await readStream(response, update => {
         switch (update.type) {
@@ -164,6 +218,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
             setState(value => ({ ...value, order: update.order }));
             if (!seller && update.order.status !== "CUSTOMER_DRAFT") saveLastOrder(update.order.id);
             break;
+          case "cart": setCart(update.items); cartChanged = true; break;
           case "error": setProblem(update.message); break;
         }
       });
@@ -171,6 +226,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
       setState({ ...stored, order: seller && shownOrder ? shownOrder : stored.order });
       if (seller) setActions(stored.actions ?? []);
       setReply("");
+      if (cartChanged) setCartDialog(true);
     } catch (error) {
       if (controller.signal.aborted) return;
       setProblem(error instanceof Error ? error.message : errorMessage(error));
@@ -216,20 +272,20 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
       <div className="chat-heading"><span className="brand-mark"><Bot size={20} /></span><div>
         <h2 id={seller ? "assistant-chat-title" : "shop-chat-title"}>{seller ? "Chat vận hành" : "Hỏi và đặt món"}</h2>
         <p>{seller ? owner ? "Tra món, sửa đơn nháp và xem doanh thu." : "Tra món, kiểm tra tồn kho và sửa đơn nháp."
-          : "Nhắn món bạn muốn, xem lại đơn nháp rồi gửi cho quán xác nhận."}</p>
+          : "Nhắn món bạn muốn. Trợ lý thêm vào giỏ để bạn kiểm tra rồi tự gửi đơn."}</p>
       </div></div>
       <div ref={history} className="chat-history" role="log" aria-label="Hội thoại">
         {!state.messages.length && ready && <p className="chat-empty"><MessageCircle size={18} />{seller ? "Bạn muốn kiểm tra đơn nào?" : "Bạn muốn uống gì hôm nay?"}</p>}
-        {state.messages.map(item => <p className={`chat-message ${item.role === "USER" ? "from-user" : ""}`} key={item.id}>
-          {item.role === "ASSISTANT" ? item.content.trim() : item.content}
-        </p>)}
-        {visibleReply && <p className="chat-message">{visibleReply}</p>}
+        {state.messages.map(item => item.role === "ASSISTANT" ? <Reply key={item.id} text={item.content.trim()} />
+          : <p className="chat-message from-user" key={item.id}>{item.content}</p>)}
+        {visibleReply && <Reply text={visibleReply} />}
         {products.length > 0 && <ul className="chat-products" aria-label="Món tìm được">{products.map(item => <li key={item.id}>
           <span>{item.name}{item.estimate && <small className="nutrition-note">{nutritionLabel(item.estimate)}</small>}</span>
           <strong>{item.available ? money(item.price) : "Hết hàng"}</strong>
         </li>)}</ul>}
         {state.order && <ChatOrder order={state.order} shop={!seller} busy={!ready || request !== null}
           submitting={request === "order"} onSubmit={() => { void submitOrder(); }} />}
+        {cartDialog && <CartUpdated onClose={() => setCartDialog(false)} />}
       </div>
       {request === "message" && <p className="chat-progress" role="status">{progress || "Đang trả lời…"}</p>}
       {problem && <p className="alert chat-alert" role="alert">{problem}</p>}
@@ -243,7 +299,12 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
             event.preventDefault();
             if (!event.repeat) event.currentTarget.form?.requestSubmit();
           }} /></label>
-        <button className="button" type="submit" disabled={!ready || request !== null || !draft.trim()}><Send size={16} /> Gửi</button>
+        <div className="chat-buttons">
+          {dictation.supported && <button type="button" className={`button secondary chat-mic${dictation.listening ? " listening" : ""}`} onClick={dictation.toggle}
+            aria-pressed={dictation.listening} aria-label={dictation.listening ? "Dừng ghi âm" : "Nhập bằng giọng nói"}>
+            {dictation.listening ? <Square size={16} /> : <Mic size={16} />}</button>}
+          <button className="button" type="submit" disabled={!ready || request !== null || !draft.trim()}><Send size={16} /> Gửi</button>
+        </div>
       </form>
     </section>
     {seller && <aside className="panel chat-actions" aria-labelledby="chat-actions-title">

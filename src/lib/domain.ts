@@ -13,9 +13,16 @@ export interface ToppingPrice {
 }
 export interface Topping extends ToppingPrice {
   available: boolean;
+  // With ingredient and grams set, the menu derives kcal from the ingredient list, so kcal is only typed by hand without them.
   kcal?: number;
+  ingredient?: string;
+  grams?: number;
 }
 export type NutritionSource = "recipe" | "demo";
+export type Ingredient = { code: string; name: string; kcalPer100: number; source: NutritionSource };
+// grams is per portion, keyed by size code ("_" when the product has no size group). sugarScaled lines follow the sugar level.
+export type RecipeLine = { ingredient: string; grams: Record<string, number>; sugarScaled?: boolean };
+export type ProductRecipe = { lines: RecipeLine[]; iceUnchanged?: boolean };
 export type NutritionProfile = { size?: string; sugar?: string; kcal: number };
 export type ProductNutrition = { source: NutritionSource; iceUnchanged: boolean; profiles: NutritionProfile[] };
 export type Role = "OWNER" | "STAFF";
@@ -54,6 +61,7 @@ export interface Product {
   flavor?: string;
   ingredients?: string;
   nutrition?: ProductNutrition | null;
+  recipe?: ProductRecipe | null;
 }
 export interface Store {
   slug: string;

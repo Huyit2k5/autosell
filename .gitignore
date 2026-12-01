@@ -7,3 +7,7 @@ next-env.d.ts
 !.env.example
 backups/
 test-results/
+compose.override.yml
+
+*.tar
+.serena/

@@ -1,6 +1,6 @@
 import { loadEnvConfig } from "@next/env";
 import { and, eq } from "drizzle-orm";
-import { STORE_NAME, STORE_SLUG, type NutritionProfile, type Product, type ProductNutrition, type Topping } from "../src/lib/domain";
+import { STORE_NAME, STORE_SLUG, type Ingredient, type NutritionProfile, type Product, type ProductNutrition, type Topping } from "../src/lib/domain";
 
 loadEnvConfig(process.cwd());
 
@@ -9,17 +9,26 @@ const size = { code: "size", choices: [{ code: "m", label: "Size M", extra: 0 },
 const ice = { code: "ice", choices: [{ code: "normal", label: "Đá bình thường", extra: 0 }, { code: "less", label: "Ít đá", extra: 0 }, { code: "none", label: "Không đá", extra: 0 }] } as const;
 const sugar = { code: "sugar", choices: [{ code: "normal", label: "Ngọt bình thường", extra: 0 }, { code: "less", label: "Ít ngọt", extra: 0 }, { code: "none", label: "Không thêm đường", extra: 0 }] } as const;
 const pearl: Topping = { code: "tran-chau-den", label: "Trân châu đen", extra: 5000, available: true, kcal: 55 };
-const jelly: Topping = { code: "thach-dua", label: "Thạch dừa", extra: 5000, available: true, kcal: 30 };
+const jelly: Topping = { code: "thach-dua", label: "Thạch dừa", extra: 5000, available: true, ingredient: "thach-dua", grams: 20 };
+const demoIngredients: Ingredient[] = [
+  { code: "syrup-duong", name: "Syrup đường", kcalPer100: 200, source: "demo" },
+  { code: "syrup-dao", name: "Syrup đào", kcalPer100: 250, source: "demo" },
+  { code: "dao-mieng", name: "Đào miếng", kcalPer100: 50, source: "demo" },
+  { code: "thach-dua", name: "Thạch dừa", kcalPer100: 150, source: "demo" },
+];
 const pudding: Topping = { code: "pudding", label: "Pudding", extra: 7000, available: true, kcal: 45 };
 const demoNutrition = (...profiles: NutritionProfile[]): ProductNutrition => ({ source: "demo", iceUnchanged: true, profiles });
-const drinkDetails: Record<string, Pick<Product, "toppings" | "maxToppings" | "includedToppings" | "flavor" | "ingredients" | "nutrition">> = {
+const drinkDetails: Record<string, Pick<Product, "toppings" | "maxToppings" | "includedToppings" | "flavor" | "ingredients" | "nutrition" | "recipe">> = {
   TS01: { toppings: [pearl, jelly, pudding], maxToppings: 3, includedToppings: ["Trân châu đen"], flavor: "Béo, thơm trà", ingredients: "Trà đen, sữa, trân châu đường đen.",
     nutrition: demoNutrition({ size: "m", sugar: "normal", kcal: 250 }, { size: "m", sugar: "less", kcal: 225 }, { size: "m", sugar: "none", kcal: 200 },
       { size: "l", sugar: "normal", kcal: 300 }, { size: "l", sugar: "less", kcal: 270 }, { size: "l", sugar: "none", kcal: 240 }) },
   TS02: { toppings: [pearl, jelly, { ...pudding, available: false }], maxToppings: 3, flavor: "Thơm trà rang, hậu vị thanh", ingredients: "Trà ô long, sữa." },
   TC01: { toppings: [jelly], maxToppings: 1, flavor: "Trái cây, chua ngọt nhẹ", ingredients: "Trà đen và đào vàng.",
-    nutrition: demoNutrition({ size: "m", sugar: "normal", kcal: 135 }, { size: "m", sugar: "less", kcal: 115 }, { size: "m", sugar: "none", kcal: 95 },
-      { size: "l", sugar: "normal", kcal: 170 }, { size: "l", sugar: "less", kcal: 145 }, { size: "l", sugar: "none", kcal: 120 }) },
+    // Same demo numbers as before (95 kcal M and 120 kcal L without sugar), now derived from the ingredients table.
+    recipe: { iceUnchanged: true, lines: [
+      { ingredient: "syrup-dao", grams: { m: 30, l: 40 } }, { ingredient: "dao-mieng", grams: { m: 40, l: 40 } },
+      { ingredient: "syrup-duong", grams: { m: 20, l: 25 }, sugarScaled: true },
+    ] } },
   TC02: { toppings: [jelly], maxToppings: 1, flavor: "Thơm vải, vị trà thanh", ingredients: "Trà và vải." },
   CF01: { flavor: "Đậm vị cà phê, béo ngọt", ingredients: "Cà phê phin và sữa đặc.",
     nutrition: demoNutrition({ size: "m", kcal: 120 }, { size: "l", kcal: 155 }) },
@@ -53,7 +62,7 @@ async function main() {
     throw new Error("Cần cấu hình hai email khác nhau và mật khẩu ít nhất 12 ký tự.");
   }
   const { db, closeDatabase } = await import("../src/server/db");
-  const { stores, products, inventory, users, promotions, customers } = await import("../src/server/schema");
+  const { stores, products, inventory, users, promotions, customers, ingredients } = await import("../src/server/schema");
   const { hashPassword } = await import("../src/server/auth");
   const { replaceGroups } = await import("../src/server/catalog");
   const { customerSearchName } = await import("../src/server/customers");
@@ -86,6 +95,7 @@ async function main() {
         { storeId: store.id, code: "DEMO10", type: "FIXED", value: 10000, minSpend: 100000, startAt: now, endAt },
         { storeId: store.id, code: "LAN5", type: "FIXED", value: 5000, customerId: lanId, startAt: now, endAt },
       ]).onConflictDoNothing();
+      await tx.insert(ingredients).values(demoIngredients.map(row => ({ ...row, storeId: store.id }))).onConflictDoNothing();
       for (const [sku, name, description, price, stock] of desserts) {
         const kcal = dessertCalories[sku];
         const [product] = await tx.insert(products).values({ storeId: store.id, sku, name, description, price, category: "Bánh ngọt",

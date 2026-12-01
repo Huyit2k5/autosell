@@ -10,6 +10,7 @@ import { saveLastOrder, setCart, useCart } from "./cart-store";
 import { Empty } from "./common";
 import { DrinkImage, DrinkOptions } from "./menu";
 import { ShopHeader } from "./shop-shell";
+import { StorefrontChat } from "./storefront-chat";
 
 type Quote = { accepting: boolean; total: number; quote: string; items: OrderLine[];
   nutrition?: { lines: (NutritionEstimate | null)[]; total?: NutritionEstimate } };
@@ -125,5 +126,5 @@ export function Checkout({ store, products }: { store: Store; products: Product[
         setCart(next);
         setEditing(null);
       }} />}
-  </main></>;
+  </main><StorefrontChat slug={store.slug} hasCart={false} /></>;
 }

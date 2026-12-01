@@ -11,7 +11,6 @@ process.env.DATABASE_URL = url;
 let invoke: (context: "first" | "second" | "owner" | "staff", name: string, input: unknown) => Promise<unknown>;
 let close: () => Promise<void>;
 let checkBudget: () => Promise<unknown>;
-let submit: (context: "first" | "second", order: Order) => Promise<Order>;
 
 beforeAll(async () => {
   const { db, closeDatabase } = await import("../../src/server/db");
@@ -19,7 +18,6 @@ beforeAll(async () => {
   const { stores, users, guestSessions } = await import("../../src/server/schema");
   const { findConversation, startRun } = await import("../../src/server/agent/conversations");
   const { createTools } = await import("../../src/server/agent/tools");
-  const { submitCustomerDraft } = await import("../../src/server/drafts");
   const [store] = await db.select().from(stores).where(eq(stores.slug, "quan-ha"));
   const [owner] = await db.select().from(users).where(eq(users.email, "owner@quanha.local"));
   const [staff] = await db.select().from(users).where(eq(users.email, "staff@quanha.local"));
@@ -33,7 +31,6 @@ beforeAll(async () => {
   } satisfies Record<string, ChatActor>;
   const conversations = await Promise.all(Object.values(actors).map(actor => findConversation(actor, true)));
   checkBudget = () => startRun(actors.second, conversations[1].id, randomUUID(), "test-only", "Xin chào", 1);
-  submit = (context, order) => submitCustomerDraft(store.slug, actors[context].guestHash, order.id, order.version);
   invoke = async (context, name, input) => {
     const index = Object.keys(actors).indexOf(context);
     const observe = async (_name: string, _callId: string, _input: unknown, run: () => Promise<unknown>) => run();
@@ -62,33 +59,28 @@ it("executes catalog, draft, and daily report tools against seeded PostgreSQL an
   expect(stock).not.toHaveProperty("stock");
   expect(await invoke("first", "get_applicable_promotions", { items })).toMatchObject({ promotions: [{ code: "DEMO10", discount: 10000 }] });
   expect(await invoke("first", "calculate_cart", { items, promotionCode: "demo10" })).toMatchObject({ subtotal: 115000, discount: 10000, total: 105000 });
-  const customerName = `Khách thử ${randomUUID().slice(0, 8)}`;
-  const { order } = await invoke("first", "create_draft_order", { items, customerName, promotionCode: "DEMO10" }) as { order: Order };
-  expect(order).toMatchObject({ status: "CUSTOMER_DRAFT", source: "CUSTOMER_CHAT", version: 1, customerName });
-  expect(await invoke("first", "get_order", { reference: order.id })).toMatchObject({ order: { id: order.id } });
+  expect(await invoke("first", "set_cart", { items })).toMatchObject({ cart: items, total: 115000, accepting: true });
+  await expect(invoke("first", "set_cart", { items: [{ ...items[0], quantity: 51 }] })).rejects.toThrow();
+  await expect(invoke("first", "create_draft_order", { items, promotionCode: "DEMO10" })).rejects.toThrow("Tool is not allowed");
+  await expect(invoke("owner", "set_cart", { items })).rejects.toThrow("Tool is not allowed");
+  // One pending draft per conversation: staff drafts here so the owner's conversation stays free for later tests.
+  const { order } = await invoke("staff", "create_draft_order", { items, promotionCode: "DEMO10" }) as { order: Order };
+  expect(order).toMatchObject({ status: "PENDING_CONFIRMATION", source: "SELLER_CHAT", version: 1 });
+  await expect(invoke("first", "get_order", { reference: order.id })).rejects.toMatchObject({ status: 404 });
   await expect(invoke("second", "get_order", { reference: order.id })).rejects.toMatchObject({ status: 404 });
-  await expect(invoke("second", "update_draft_order", { reference: order.id, expectedVersion: 1, items })).rejects.toMatchObject({ status: 404 });
+  await expect(invoke("second", "update_draft_order", { reference: order.id, expectedVersion: 1, items })).rejects.toThrow("Tool is not allowed");
   await expect(invoke("first", "get_order", { reference: order.id, storeId: randomUUID() })).rejects.toThrow();
-  await expect(invoke("owner", "get_order", { reference: order.id })).rejects.toMatchObject({ status: 404 });
-  await expect(invoke("owner", "update_draft_order", { reference: order.code, expectedVersion: 1, items })).rejects.toMatchObject({ status: 404 });
-  expect(await invoke("owner", "get_customer", { keyword: customerName })).toMatchObject({ customer: null });
-  await expect(submit("second", order)).rejects.toMatchObject({ status: 404 });
-  const submitted = await submit("first", order);
-  expect(submitted).toMatchObject({ status: "PENDING_CONFIRMATION", id: order.id, version: order.version + 1 });
-  expect(await invoke("owner", "get_customer", { keyword: customerName })).toMatchObject({ customer: { name: customerName } });
-  await expect(invoke("first", "update_draft_order", { reference: order.code, expectedVersion: submitted.version, items })).rejects.toMatchObject({ status: 409 });
-
-  const changed = await invoke("owner", "update_draft_order", { reference: order.code, expectedVersion: submitted.version,
+  const changed = await invoke("owner", "update_draft_order", { reference: order.code, expectedVersion: 1,
     items: [{ ...items[0], quantity: 3 }, items[1]] }) as { order: Order };
-  expect(changed.order).toMatchObject({ id: order.id, version: submitted.version + 1, total: 140000 });
-  const quantityEdit = { reference: order.code, expectedVersion: changed.order.version, quantityChange: { lineNumber: 1, quantity: 4 } };
-  await expect(invoke("second", "update_draft_order", quantityEdit)).rejects.toMatchObject({ status: 404 });
-  await expect(invoke("owner", "update_draft_order", { ...quantityEdit, expectedVersion: submitted.version })).rejects.toMatchObject({ status: 409 });
+  expect(changed.order).toMatchObject({ id: order.id, version: 2, total: 140000 });
+  const quantityEdit = { reference: order.code, expectedVersion: 2, quantityChange: { lineNumber: 1, quantity: 4 } };
+  await expect(invoke("second", "update_draft_order", quantityEdit)).rejects.toThrow("Tool is not allowed");
+  await expect(invoke("owner", "update_draft_order", { ...quantityEdit, expectedVersion: 1 })).rejects.toMatchObject({ status: 409 });
   await expect(invoke("owner", "update_draft_order", { ...quantityEdit, promotionCode: null })).rejects.toMatchObject({ status: 422 });
   await expect(invoke("owner", "update_draft_order", { ...quantityEdit, quantityChange: { lineNumber: 3, quantity: 4 } })).rejects.toMatchObject({ status: 422 });
   await expect(invoke("owner", "update_draft_order", { ...quantityEdit, quantityChange: { lineNumber: 1, quantity: 50 } })).rejects.toMatchObject({ status: 422 });
   expect(await invoke("owner", "update_draft_order", quantityEdit)).toMatchObject({
-    order: { id: order.id, version: changed.order.version + 1, total: 175000, promotionCode: "DEMO10", discount: 10000,
+    order: { id: order.id, version: 3, total: 175000, promotionCode: "DEMO10", discount: 10000,
       items: [{ ...changed.order.items[0], quantity: 4, total: 140000 }, changed.order.items[1]] },
   });
   expect(await invoke("owner", "get_sales_summary", {})).toMatchObject({ count: expect.any(Number), revenue: expect.any(Number) });
@@ -255,21 +247,13 @@ it("holds approval when a topping sells out and preserves the per-cup snapshot w
   expect(combos).toMatchObject({ combos: [{ total: 42000, items: [{ toppings: ["pudding"] }] }] });
   const items = [{ productId: tea.id, quantity: 1, options: { size: "m", sugar: "less" } },
     { productId: tea.id, quantity: 1, options: { size: "l", ice: "none" }, toppings: ["pudding"] }];
-  const { order: draft } = await invoke("second", "create_draft_order", { items }) as { order: Order };
-  const soldOut = tea.toppings.map(topping => topping.code === "pudding" ? { ...topping, available: false } : topping);
-  await db.update(products).set({ toppings: soldOut }).where(eq(products.id, tea.id));
-  try {
-    await expect(submit("second", draft)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Pudding") });
-    expect(await invoke("second", "get_order", {})).toMatchObject({ order: { status: "CUSTOMER_DRAFT", version: draft.version } });
-  } finally {
-    await db.update(products).set({ toppings: tea.toppings }).where(eq(products.id, tea.id));
-  }
-  const order = await submit("second", draft);
+  const { order } = await invoke("owner", "create_draft_order", { items }) as { order: Order };
   const nonce = await issueApprovalNonce(owner, order.id, order.version);
   process.env.PAYMENT_MODE = "mock";
   process.env.PAYMENT_WEBHOOK_SECRET = "isolated-autosell-agent-topping-integration";
   try {
-    await db.update(products).set({ toppings: soldOut }).where(eq(products.id, tea.id));
+    await db.update(products).set({ toppings: tea.toppings.map(topping =>
+      topping.code === "pudding" ? { ...topping, available: false } : topping) }).where(eq(products.id, tea.id));
     await expect(confirmDraft(owner, order.id, order.version, nonce.approval_nonce)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Pudding") });
   } finally {
     await db.update(products).set({ toppings: tea.toppings }).where(eq(products.id, tea.id));
@@ -297,4 +281,32 @@ it("filters by calories after topping and separates incomplete nutrition from pr
   const { products } = await invoke("second", "search_products", { query: "trà sữa ô long" }) as { products: { id: string }[] };
   const partial = await invoke("second", "calculate_cart", { items: [...meal, { productId: products[0].id, quantity: 1, options: {} }] });
   expect(partial).toMatchObject({ total: 75000, nutrition: { lines: [{ kcal: 145, source: "demo" }, undefined], total: undefined } });
+});
+
+it("explains calories per ingredient and keeps portion weights from customers", async () => {
+  const { products } = await invoke("second", "search_products", { query: "trà đào" }) as { products: { id: string }[] };
+  const request = { productId: products[0].id, options: { size: "m", sugar: "less" }, toppings: ["thach-dua"] };
+  const customer = await invoke("second", "get_nutrition_breakdown", request) as { ingredients: object[] };
+  expect(customer).toMatchObject({ kcal: 145, source: "demo", toppings: [{ label: "Thạch dừa", kcal: 30 }],
+    ingredients: [{ name: "Syrup đào", kcal: 75 }, { name: "Đào miếng", kcal: 20 }, { name: "Syrup đường", kcal: 20 }] });
+  expect(customer.ingredients.every(line => !("grams" in line))).toBe(true);
+  expect(await invoke("staff", "get_nutrition_breakdown", request)).toMatchObject({ ingredients: [{ grams: 30 }, { grams: 40 }, { grams: 10 }] });
+  await expect(invoke("second", "get_nutrition_breakdown", { ...request, options: { size: "xl" } })).rejects.toMatchObject({ status: 422 });
+});
+
+it("derives kcal for a new product from its recipe and follows ingredient edits without retyping", async () => {
+  const { catalog, saveIngredient, saveProduct, storeBySlug } = await import("../../src/server/catalog");
+  const store = await storeBySlug("quan-ha");
+  await saveIngredient(store.id, { code: "test-sua", name: "Sữa thử", kcalPer100: 60, source: "recipe" });
+  const sizes = { code: "size" as const, choices: [{ code: "m", label: "Size M", extra: 0 }, { code: "l", label: "Size L", extra: 5000 }] };
+  const input = { sku: "TEST-RECIPE", name: "Món thử công thức", description: "", category: "Trà sữa" as const, price: 30000, active: true, image: "",
+    groups: [sizes], recipe: { lines: [{ ingredient: "test-sua", grams: { m: 200, l: 300 } }] } };
+  await saveProduct(store.id, input);
+  const profiles = async () => (await catalog(store.id, { includeHidden: true })).find(item => item.sku === "TEST-RECIPE")!.nutrition!.profiles;
+  expect(await profiles()).toEqual([{ size: "m", sugar: undefined, kcal: 120 }, { size: "l", sugar: undefined, kcal: 180 }]);
+  await saveIngredient(store.id, { code: "test-sua", name: "Sữa thử", kcalPer100: 100, source: "recipe" });
+  expect((await profiles()).map(row => row.kcal)).toEqual([200, 300]);
+  expect((await catalog(store.id)).find(item => item.sku === "TEST-RECIPE")!.recipe).toBeUndefined();
+  await expect(saveProduct(store.id, { ...input, sku: "TEST-RECIPE-2", recipe: { lines: [{ ingredient: "khong-co", grams: { m: 1, l: 1 } }] } }))
+    .rejects.toMatchObject({ status: 422 });
 });

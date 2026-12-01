@@ -25,6 +25,7 @@ function subscribe(callback: () => void) {
     window.removeEventListener("storage", callback);
   };
 }
+export const currentCart = () => load();
 export function useCart() { return useSyncExternalStore(subscribe, load, () => empty); }
 export function setCart(items: CartItem[]) {
   localStorage.setItem(storageKey, JSON.stringify(items));

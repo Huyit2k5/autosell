@@ -1,10 +1,11 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { z } from "zod";
-import { defaultChoice, type Product, type StoreSettingsData } from "../lib/domain";
+import { defaultChoice, type Ingredient, type Product, type StoreSettingsData } from "../lib/domain";
+import { withDerivedNutrition } from "../lib/nutrition";
 import { db, type Database, type Transaction } from "./db";
 import { AppError } from "./errors";
-import { inventory, inventoryMovements, optionGroups, productOptions, products, stores } from "./schema";
-import type { faqTopic, productInput, settings } from "./validation";
+import { ingredients, inventory, inventoryMovements, optionGroups, productOptions, products, stores } from "./schema";
+import type { faqTopic, ingredientInput, productInput, settings } from "./validation";
 
 export async function storeBySlug(slug: string, source: Database = db) {
   const [store] = await source.select().from(stores).where(eq(stores.slug, slug));
@@ -16,7 +17,19 @@ export function publicStore({ slug, name, address, hours, accepting }: typeof st
   return { slug, name, address, hours, accepting };
 }
 
-export async function catalog(storeId: string, config: { includeHidden?: boolean; ids?: string[] } = {}, source: Database = db): Promise<Product[]> {
+export async function ingredientList(storeId: string, source: Database = db): Promise<Ingredient[]> {
+  return source.select({ code: ingredients.code, name: ingredients.name, kcalPer100: ingredients.kcalPer100, source: ingredients.source })
+    .from(ingredients).where(eq(ingredients.storeId, storeId)).orderBy(asc(ingredients.name));
+}
+
+export async function saveIngredient(storeId: string, input: z.infer<typeof ingredientInput>) {
+  await db.insert(ingredients).values({ ...input, storeId })
+    .onConflictDoUpdate({ target: [ingredients.storeId, ingredients.code], set: { name: input.name, kcalPer100: input.kcalPer100, source: input.source } });
+  return input;
+}
+
+// Recipes stay out of the public menu; recipe: true (or includeHidden for sellers) keeps them.
+export async function catalog(storeId: string, config: { includeHidden?: boolean; ids?: string[]; recipe?: boolean } = {}, source: Database = db): Promise<Product[]> {
   const rows = await source.select({ product: products, stock: inventory.stock })
     .from(products).innerJoin(inventory, eq(products.id, inventory.productId))
     .where(and(eq(products.storeId, storeId), config.includeHidden ? undefined : eq(products.active, true),
@@ -36,10 +49,14 @@ export async function catalog(storeId: string, config: { includeHidden?: boolean
     groups.set(group.id, current);
     groupsByProduct.set(group.productId, groups);
   }
-  return rows.map(({ product: { storeId: _, ...product }, stock }) => ({
-    ...product, stock, groups: Array.from(groupsByProduct.get(product.id)?.values() ?? [])
-      .sort((a, b) => ["size", "sugar", "ice"].indexOf(a.code) - ["size", "sugar", "ice"].indexOf(b.code)),
-  }));
+  const known = new Map((await ingredientList(storeId, source)).map(row => [row.code, row]));
+  return rows.map(({ product: { storeId: _, ...product }, stock }) => {
+    const item = withDerivedNutrition({
+      ...product, stock, groups: Array.from(groupsByProduct.get(product.id)?.values() ?? [])
+        .sort((a, b) => ["size", "sugar", "ice"].indexOf(a.code) - ["size", "sugar", "ice"].indexOf(b.code)),
+    }, known);
+    return config.includeHidden || config.recipe ? item : { ...item, recipe: undefined };
+  });
 }
 
 export async function replaceGroups(tx: Transaction, productId: string, groups: Product["groups"]) {
@@ -54,6 +71,13 @@ export async function saveProduct(storeId: string, input: z.infer<typeof product
   try {
     return await db.transaction(async tx => {
       const { groups, ...product } = input;
+      const used = new Set([...input.recipe?.lines.map(line => line.ingredient) ?? [], ...input.toppings?.flatMap(topping => topping.ingredient ?? []) ?? []]);
+      if (used.size) {
+        const found = new Set((await tx.select({ code: ingredients.code }).from(ingredients)
+          .where(and(eq(ingredients.storeId, storeId), inArray(ingredients.code, [...used])))).map(row => row.code));
+        const missing = [...used].find(code => !found.has(code));
+        if (missing) throw new AppError(422, `Nguyên liệu "${missing}" chưa có trong danh sách nguyên liệu.`);
+      }
       const [row] = id ? await tx.update(products).set(product)
         .where(and(eq(products.id, id), eq(products.storeId, storeId))).returning({ id: products.id })
         : await tx.insert(products).values({ ...product, storeId }).returning({ id: products.id });
