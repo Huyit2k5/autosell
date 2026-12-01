@@ -19,6 +19,13 @@ Parameters:
     Type: String
     Default: v2.40.3
     AllowedPattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+  InstanceProfileName:
+    Type: String
+    Default: ''
+    Description: Optional. InstanceProfileName output of cicd.yml, for a newly created instance. Leave empty on an existing stack to avoid replacing the instance.
+
+Conditions:
+  UseInstanceProfile: !Not [!Equals [!Ref InstanceProfileName, '']]
 
 Resources:
   WebSecurityGroup:
@@ -36,6 +43,7 @@ Resources:
       LaunchTemplateData:
         ImageId: !Ref Arm64Ami
         InstanceType: t4g.small
+        IamInstanceProfile: !If [UseInstanceProfile, { Name: !Ref InstanceProfileName }, !Ref AWS::NoValue]
         KeyName: !Ref SshKeyName
         CreditSpecification: { CpuCredits: standard }
         MetadataOptions: { HttpEndpoint: enabled, HttpTokens: required, HttpPutResponseHopLimit: 2 }
