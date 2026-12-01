@@ -52,7 +52,13 @@ test("chủ quán bật tự xác nhận, thấy bản tin đầu ngày; khách 
 
       await orderMilkTea(page);
       await expect(page.locator(".status").first()).toHaveText("Chờ quán xác nhận"); // First order: staff decide.
-      const first = (await (await seller.request.get("/api/inbox")).json() as { id: string; version: number; customerName: string }[]).find(order => order.customerName === "Vy")!;
+      type Row = { id: string; version: number; customerName: string; status: string };
+      const inbox = async () => {
+        const response = await seller.request.get("/api/inbox");
+        return response.ok() ? await response.json() as Row[] : [];
+      };
+      await expect.poll(async () => (await inbox()).map(order => `${order.customerName}:${order.status}`)).toContain("Vy:PENDING_CONFIRMATION");
+      const first = (await inbox()).find(order => order.customerName === "Vy")!;
       let version = first.version;
       for (const to of ["CONFIRMED", "PREPARING", "READY", "COMPLETED"]) {
         const done = await (await seller.request.post(`/api/orders/${first.id}/transition`, { headers: { Origin: baseURL }, data: { to, version } })).json() as { version: number };
