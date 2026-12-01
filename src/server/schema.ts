@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
-import { MAX_TOPPINGS, type Options, type ProductNutrition, type Topping, type ToppingPrice } from "../lib/domain";
+import { MAX_TOPPINGS, type NutritionSource, type Options, type ProductNutrition, type ProductRecipe, type Topping, type ToppingPrice } from "../lib/domain";
 import type { DraftQuote } from "./drafts";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
@@ -52,6 +52,14 @@ export const rateLimits = pgTable("rate_limits", {
   count: integer().notNull(),
   until: timestamp({ withTimezone: true }).notNull(),
 });
+export const ingredients = pgTable("ingredients", {
+  id: uuid().defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id),
+  code: text().notNull(),
+  name: text().notNull(),
+  kcalPer100: integer("kcal_per_100").notNull(),
+  source: text().$type<NutritionSource>().default("recipe").notNull(),
+}, t => [unique().on(t.storeId, t.code), check("ingredient_kcal_range", sql`${t.kcalPer100} between 0 and 1000`)]);
 export const products = pgTable("products", {
   id: uuid().defaultRandom().primaryKey(),
   storeId: uuid("store_id").notNull().references(() => stores.id),
@@ -65,6 +73,7 @@ export const products = pgTable("products", {
   flavor: text().default("").notNull(),
   ingredients: text().default("").notNull(),
   nutrition: jsonb().$type<ProductNutrition>(),
+  recipe: jsonb().$type<ProductRecipe>(),
   includedToppings: jsonb("included_toppings").$type<string[]>().default([]).notNull(),
   toppings: jsonb().$type<Topping[]>().default([]).notNull(),
   maxToppings: integer("max_toppings").default(MAX_TOPPINGS).notNull(),

@@ -7,6 +7,8 @@ import type { Order, Product } from "../src/lib/domain";
 const shop = "/shop/quan-ha";
 const chatURL = "/api/shop/quan-ha/chat";
 const happy = "Cho chị 2 trà sữa trân châu ít ngọt và 1 tiramisu, áp mã DEMO10.";
+const happyCart = "Cho chị 2 trà sữa trân châu ít ngọt, phần còn lại lấy mặc định, và 1 tiramisu.";
+const cartOf = (events: ChatEvent[]) => events.findLast(event => event.type === "cart")?.items;
 const owner = { email: "owner@quanha.local", password: "QuanHa-demo-owner!" };
 
 test.skip(!process.env.TEST_DATABASE_URL, "The demo suite uses an isolated, seeded TEST_DATABASE_URL.");
@@ -72,11 +74,12 @@ test("bỏ dòng trống ở đầu và cuối phản hồi, giữ ngắt đoạ
   const history = page.getByRole("log", { name: "Hội thoại" });
   try {
     await send(page, "Xin chào!");
-    await expect(history.getByText(/Chào anh\/chị/)).toHaveJSProperty("textContent", streamedText);
+    // Replies render as Markdown: the blank line between paragraphs becomes two <p>, and the edges add none.
+    await expect(history.locator(".chat-markdown p")).toHaveText(streamedText.split("\n\n"));
   } finally {
     releaseHistory();
   }
-  await expect(history.getByText(/Phản hồi đã lưu/)).toHaveJSProperty("textContent", savedText);
+  await expect(history.locator(".chat-markdown p")).toHaveText(savedText.split("\n\n"));
 });
 
 test("chuyển hướng câu hỏi ngoài phạm vi ở cả hai kênh mà không gọi tool", async ({ playwright }, info) => {
@@ -105,59 +108,42 @@ test("xử lý phần đặt món khi khách hỏi lẫn chuyện ngoài lề", 
     const availability = await chat(guest, "Trà đào còn hàng không?");
     expect(availability.some(event => event.type === "order")).toBe(false);
     expect(availability.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/còn hàng/i);
-    const events = await chat(guest, "Cho 2 trà đào và kể chuyện cười về bánh flan.");
-    const order = events.find(event => event.type === "order")?.order;
-    expect(order?.items).toMatchObject([{ name: "Trà đào", quantity: 2 }]);
+    const events = await chat(guest, "Cho 2 trà đào, lấy mặc định, và kể chuyện cười về bánh flan.");
+    expect(events.some(event => event.type === "order")).toBe(false);
+    expect(cartOf(events)).toMatchObject([{ quantity: 2 }]);
   } finally { await guest.dispose(); }
 });
 
-test("tra Trà đào trước khi ghi đơn và phục hồi nếu model gửi nhầm mã món", async ({ playwright }, info) => {
+test("tra Trà đào trước khi cập nhật giỏ và phục hồi nếu model gửi nhầm mã món", async ({ playwright }, info) => {
   const baseURL = info.project.use.baseURL!;
   const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
   try {
     const events = await chat(guest, "cho anh 1 ly trà đào đi");
     expect(events.find(event => event.type === "products")?.products).toMatchObject([{ sku: "TC01", available: true }]);
-    const orders = events.filter(event => event.type === "order");
-    expect(orders).toHaveLength(1);
-    expect(orders[0].order).toMatchObject({ total: 32000, status: "PENDING_CONFIRMATION",
-      items: [{ name: "Trà đào", quantity: 1 }] });
-    expect(((await (await guest.get(chatURL)).json()) as ChatState).order?.id).toBe(orders[0].order.id);
+    const productId = events.find(event => event.type === "products")?.products[0].id;
+    expect(events.filter(event => event.type === "cart")).toHaveLength(1);
+    expect(cartOf(events)).toMatchObject([{ productId, quantity: 1 }]);
+    expect(events.some(event => event.type === "order")).toBe(false);
+    expect(((await (await guest.get(chatURL)).json()) as ChatState).order).toBeNull();
   } finally { await guest.dispose(); }
 });
 
-test("chốt đúng giỏ đã báo giá và yêu cầu báo lại khi phụ thu đổi", async ({ playwright }, info) => {
+test("chốt đúng giỏ đã báo giá bằng cách đưa các dòng đó vào giỏ, không tạo đơn", async ({ playwright }, info) => {
   const baseURL = info.project.use.baseURL!;
   const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
-  const seller = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
   try {
-    expect((await seller.post("/api/auth/login", { data: owner })).status()).toBe(200);
-    const { products } = await (await guest.get("/api/shop/quan-ha/menu")).json() as { products: Product[] };
-    const tea = products.find(product => product.sku === "TS01")!;
-    const productUrl = `/api/products/${tea.id}`;
     const question = "Cho 2 trà sữa trân châu. Một ly M ít ngọt, một ly L không đá thêm pudding. Báo tổng trước nhé.";
     const quote = await chat(guest, question);
     expect(quote.some(event => event.type === "order")).toBe(false);
     expect(quote.filter(event => event.type === "text").map(event => event.text).join("")).toContain("82.000");
-    try {
-      const toppings = tea.toppings?.map(topping => topping.code === "pudding" ? { ...topping, extra: 8000 } : topping);
-      expect((await seller.patch(productUrl, { data: { ...tea, toppings } })).status()).toBe(200);
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const rejected = await chat(guest, "Chốt đơn đó giúp mình.");
-        expect(rejected.some(event => event.type === "order")).toBe(false);
-        expect(rejected.filter(event => event.type === "text").map(event => event.text).join("")).toContain("hỏi giá mới");
-      }
-      expect(((await (await guest.get(chatURL)).json()) as ChatState).order).toBeNull();
-    } finally {
-      expect((await seller.patch(productUrl, { data: tea })).status()).toBe(200);
-    }
     const confirmed = await chat(guest, "Chốt đơn đó giúp mình.");
-    expect(confirmed.find(event => event.type === "order")?.order).toMatchObject({
-      total: 82000, items: [{ unitPrice: 35000 }, { unitPrice: 47000, toppings: ["pudding"] }],
-    });
-  } finally { await Promise.all([guest.dispose(), seller.dispose()]); }
+    expect(confirmed.some(event => event.type === "order")).toBe(false);
+    expect(cartOf(confirmed)).toMatchObject([{ options: { size: "m", sugar: "less" } }, { options: { size: "l", ice: "none" }, toppings: ["pudding"] }]);
+    expect(((await (await guest.get(chatURL)).json()) as ChatState).order).toBeNull();
+  } finally { await guest.dispose(); }
 });
 
-test("hiểu lời chọn ít ngọt theo câu hỏi trước rồi mới tạo đơn", async ({ playwright }, info) => {
+test("hỏi lại như nhân viên rồi hiểu lời chọn ít ngọt để cập nhật giỏ", async ({ playwright }, info) => {
   const baseURL = info.project.use.baseURL!;
   const guest = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
   try {
@@ -165,19 +151,19 @@ test("hiểu lời chọn ít ngọt theo câu hỏi trước rồi mới tạo 
     expect(clarification.some(event => event.type === "order")).toBe(false);
     expect(clarification.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/ngọt|mức đường/i);
     const events = await chat(guest, "Ít ngọt nhé.");
-    expect(events.find(event => event.type === "order")?.order.items).toMatchObject([
-      { name: "Trà sữa trân châu", quantity: 1, options: { sugar: "less" } },
-    ]);
+    expect(events.some(event => event.type === "order")).toBe(false);
+    expect(cartOf(events)).toMatchObject([{ quantity: 1, options: { sugar: "less" } }]);
+    const asked = await chat(guest, "Cho mình 1 trà sữa trân châu.");
+    expect(cartOf(asked)).toBeUndefined();
+    expect(asked.filter(event => event.type === "text").map(event => event.text).join("")).toMatch(/size|đường|topping/i);
   } finally { await guest.dispose(); }
 });
 
-test("chat khách trên 375px, đơn vào inbox, duyệt, QR và nhận thanh toán", async ({ browser }, info) => {
+test("chat khách trên 375px đưa món vào giỏ rồi khách tự gửi đơn", async ({ browser }, info) => {
   const baseURL = info.project.use.baseURL!;
   const shopper = await browser.newContext({ baseURL, viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
-  const seller = await browser.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
   try {
     const customer = await shopper.newPage();
-    const counter = await seller.newPage();
     await customer.goto(shop);
     const launcher = customer.getByRole("button", { name: "Mở trợ lý TwoChickens" });
     const chatPanel = customer.getByRole("region", { name: "Hỏi và đặt món" });
@@ -195,45 +181,40 @@ test("chat khách trên 375px, đơn vào inbox, duyệt, QR và nhận thanh to
     await expect(launcher).toBeFocused();
     await launcher.click();
     expect(await customer.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
-    await send(customer, happy);
-    const orderCard = customer.getByRole("region", { name: "Đơn hàng trong hội thoại" });
-    await expect(orderCard).toContainText("105.000");
-    await expect(orderCard).toContainText("Chờ quán xác nhận");
-    await expect.poll(async () => ((await (await customer.request.get(chatURL)).json()) as ChatState).messages.length).toBe(2);
-    await customer.getByRole("button", { name: "Đóng chat" }).click();
-    await expect(chatPanel).toBeHidden();
-    await launcher.click();
-    await expect(orderCard).toContainText("105.000");
-    await customer.reload();
-    await expect(customer.getByRole("log")).toContainText(happy);
-    await expect(orderCard).toContainText("105.000");
-    const { order } = await (await customer.request.get(chatURL)).json() as ChatState;
+    const updated = customer.getByRole("region", { name: "Giỏ hàng đã cập nhật" });
+    await send(customer, happyCart);
+    await expect(updated).toBeVisible();
+    await updated.getByRole("button", { name: "Mua tiếp" }).click();
+    await expect(updated).toBeHidden();
+    await expect(customer.getByRole("region", { name: "Đơn hàng trong hội thoại" })).toHaveCount(0);
+    await send(customer, "Cho 1 bánh flan.");
+    await expect(updated).toBeVisible();
+    await updated.getByRole("link", { name: "Về giỏ hàng" }).click();
+    await expect(customer).toHaveURL(/\/cart$/);
+    await expect(customer.getByRole("heading", { name: "Món đã chọn" })).toBeVisible();
+    await expect(customer.getByText("Bánh flan").first()).toBeVisible();
+    await customer.getByLabel("Tên nhận đồ").fill("Minh");
+    await customer.getByRole("button", { name: "Gửi đơn cho quán" }).click();
+    await expect(customer).toHaveURL(/\/track\//);
+  } finally { await shopper.close(); }
+});
+
+test("đơn nháp do người bán soạn trong chat được duyệt ở inbox và có QR thanh toán", async ({ browser }, info) => {
+  const baseURL = info.project.use.baseURL!;
+  const seller = await browser.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } });
+  try {
+    const counter = await seller.newPage();
     expect((await seller.request.post("/api/auth/login", { data: owner })).status()).toBe(200);
     await counter.goto("/assistant");
-    await send(counter, `Cập nhật ${order!.code} thành 3 ly trà sữa, giữ tiramisu và DEMO10.`);
+    await send(counter, "Đặt 1 trà sữa trân châu cho Nguyễn Thu Lan, áp mã LAN5.");
     const sellerOrder = counter.getByRole("region", { name: "Đơn hàng trong hội thoại" });
-    await expect(sellerOrder).toContainText("140.000");
-    await expect(counter.getByRole("complementary", { name: "Agent Actions" })).toContainText("Cập nhật đơn");
-    await counter.reload();
-    await expect(sellerOrder).toContainText("140.000");
+    await expect(sellerOrder).toContainText("30.000");
+    const code = (await sellerOrder.locator("strong").first().textContent())!;
     await counter.goto("/inbox");
-    await counter.getByRole("button", { name: new RegExp(order!.code) }).click();
+    await counter.getByRole("button", { name: new RegExp(code) }).click();
     await counter.getByRole("button", { name: "Xác nhận đơn" }).click();
     await expect(counter.getByRole("link", { name: "Xem QR thanh toán mô phỏng" })).toBeVisible();
-    await customer.bringToFront();
-    await expect(orderCard.getByRole("img", { name: "Mã QR thanh toán mô phỏng" })).toBeVisible();
-    await expect(orderCard).toContainText("Mời bạn thanh toán");
-    await orderCard.getByRole("link", { name: "Mở QR thanh toán" }).click();
-    await expect(customer.getByRole("heading", { name: "Thanh toán mô phỏng" })).toBeVisible();
-    await customer.getByRole("button", { name: "Mô phỏng khách đã thanh toán" }).click();
-    await expect(customer.getByRole("status").filter({ hasText: "Đã nhận thanh toán" })).toBeVisible();
-    await customer.getByRole("link", { name: "Quay lại hội thoại" }).click();
-    await expect(orderCard).toContainText("Đã nhận thanh toán");
-    await counter.goto("/assistant");
-    await send(counter, "Hôm nay doanh thu bao nhiêu?");
-    await expect(counter.getByRole("log")).toContainText(/đơn đã thanh toán/i);
-    await expect(counter.getByRole("complementary", { name: "Agent Actions" })).toContainText("Đọc báo cáo");
-  } finally { await Promise.all([shopper.close(), seller.close()]); }
+  } finally { await seller.close(); }
 });
 
 test("hết hàng có lựa chọn thay thế, yêu cầu giảm trái phép và tự ghi thanh toán bị từ chối", async ({ playwright }, info) => {
@@ -265,14 +246,14 @@ test("duyệt đúng phiên bản và tồn kho, cô lập phiên và xử lý w
   const clients = await Promise.all(Array.from({ length: 3 }, () => playwright.request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } })));
   const [customer, outsider, seller] = clients;
   try {
-    const order = (await chat(customer, happy)).find(event => event.type === "order")!.order as Order;
+    expect((await seller.post("/api/auth/login", { data: owner })).status()).toBe(200);
+    const order = (await chat(seller, happy, "/api/assistant/chat")).find(event => event.type === "order")!.order as Order;
     const endpoint = `/api/orders/${order.id}`;
     const approve = async (version: number) => {
       const response = await seller.post(`${endpoint}/approval`, { data: { expected_order_version: version } });
       expect(response.status()).toBe(200);
       return response.json();
     };
-    expect((await seller.post("/api/auth/login", { data: owner })).status()).toBe(200);
     expect((await outsider.get(`${chatURL.replace(/\/chat$/, "")}/orders/${order.id}`)).status()).toBe(404);
     expect((await outsider.post(`${endpoint}/approval`, { data: { expected_order_version: order.version } })).status()).toBe(401);
     const other = await chat(outsider, `Tra cứu đơn ${order.code}`);

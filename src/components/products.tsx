@@ -2,13 +2,14 @@
 import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { api, errorMessage } from "@/lib/client";
-import { CATEGORIES, defaultChoice, GROUP_LABELS, MAX_TOPPINGS, money, type NutritionProfile, type OptionGroup, type Product,
-  type ProductNutrition, type Topping } from "@/lib/domain";
+import { CATEGORIES, defaultChoice, GROUP_LABELS, MAX_TOPPINGS, money, type Ingredient, type NutritionProfile, type OptionGroup, type Product,
+  type ProductNutrition, type ProductRecipe, type RecipeLine, type Topping } from "@/lib/domain";
+import { SINGLE_SIZE, withDerivedNutrition } from "@/lib/nutrition";
 import { Empty } from "./common";
 import { DrinkImage } from "./menu";
 
 type Editable = Pick<Product, "sku" | "name" | "description" | "price" | "category" | "image" | "active" | "groups" |
-  "flavor" | "ingredients" | "toppings" | "maxToppings" | "nutrition">;
+  "flavor" | "ingredients" | "toppings" | "maxToppings" | "nutrition" | "recipe">;
 const blank: Editable = { sku: "", name: "", description: "", price: 0, category: "Trà sữa", image: "", active: true, groups: [] };
 const defaults: Record<OptionGroup, Product["groups"][number]["choices"]> = {
   size: [{ code: "m", label: "Size M", extra: 0 }, { code: "l", label: "Size L", extra: 5000 }],
@@ -54,7 +55,72 @@ function NutritionEditor({ groups, value, change }: {
   </fieldset>;
 }
 
-function ProductForm({ item, onClose, saved }: { item?: Product; onClose: () => void; saved: () => Promise<void> }) {
+function RecipeEditor({ groups, ingredients, value, change }: {
+  groups: Product["groups"]; ingredients: Ingredient[]; value?: ProductRecipe | null; change: (value: ProductRecipe | null) => void;
+}) {
+  const recipe = value ?? { lines: [] };
+  const sizes = groups.find(group => group.code === "size")?.choices ?? [{ code: SINGLE_SIZE, label: "Mỗi phần" }];
+  const setLines = (lines: RecipeLine[]) => change(lines.length ? { ...recipe, lines } : null);
+  const setLine = (index: number, patch: Partial<RecipeLine>) => setLines(recipe.lines.map((line, at) => at === index ? { ...line, ...patch } : line));
+  return <fieldset className="editor-group">
+    <legend>Công thức và calo tự tính</legend>
+    <p className="metadata">Khai báo nguyên liệu mỗi phần. Calo từng size và mức đường tự tính từ bảng Nguyên liệu và tự cập nhật khi bảng đổi.</p>
+    {recipe.lines.map((line, index) => <div className="option-edit" key={index}>
+      <label>Nguyên liệu<select value={line.ingredient} required onChange={event => setLine(index, { ingredient: event.target.value })}>
+        <option value="" disabled>Chọn nguyên liệu</option>
+        {ingredients.map(row => <option key={row.code} value={row.code}>{row.name} ({row.kcalPer100} kcal/100)</option>)}
+      </select></label>
+      {sizes.map(size => <label key={size.code}>Gram · {size.label}
+        <input type="number" min={0} max={2000} step="any" required value={line.grams[size.code] ?? ""}
+          onChange={event => setLine(index, { grams: { ...line.grams, [size.code]: Number(event.target.value) } })} /></label>)}
+      <label className="check-label"><input type="checkbox" checked={line.sugarScaled ?? false} onChange={event => setLine(index, { sugarScaled: event.target.checked })} /> Theo mức đường</label>
+      <button type="button" className="icon-button" aria-label="Bỏ nguyên liệu" onClick={() => setLines(recipe.lines.filter((_, at) => at !== index))}><X size={17} /></button>
+    </div>)}
+    <button type="button" className="text-link" disabled={!ingredients.length} onClick={() => setLines([...recipe.lines, { ingredient: "", grams: {} }])}>Thêm nguyên liệu vào công thức</button>
+    {!ingredients.length && <p className="metadata">Chưa có nguyên liệu. Hãy thêm ở mục Nguyên liệu và calo phía trên.</p>}
+    {recipe.lines.length > 0 && groups.some(group => group.code === "ice") && <label className="check-label">
+      <input type="checkbox" checked={recipe.iceUnchanged ?? false} onChange={event => change({ ...recipe, iceUnchanged: event.target.checked })} />
+      Đổi mức đá giữ nguyên calo</label>}
+  </fieldset>;
+}
+
+function IngredientsPanel({ ingredients, saved }: { ingredients: Ingredient[]; saved: () => Promise<void> }) {
+  const [form, setForm] = useState<Ingredient>({ code: "", name: "", kcalPer100: 0, source: "recipe" });
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setProblem("");
+    try {
+      await api("/api/ingredients", "POST", form);
+      await saved();
+      setForm({ code: "", name: "", kcalPer100: 0, source: "recipe" });
+    } catch (error) { setProblem(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+  return <details className="panel">
+    <summary>Nguyên liệu và calo ({ingredients.length})</summary>
+    <p className="metadata">Calo mỗi 100 g hoặc 100 ml. Sửa số ở đây sẽ cập nhật calo của mọi món dùng nguyên liệu này.</p>
+    {ingredients.length > 0 && <div className="table-scroll"><table><thead><tr><th scope="col">Nguyên liệu</th><th scope="col">Mã</th><th scope="col">Kcal/100</th><th scope="col">Nguồn</th><th scope="col">Thao tác</th></tr></thead>
+      <tbody>{ingredients.map(row => <tr key={row.code}><td>{row.name}</td><td>{row.code}</td><td>{row.kcalPer100}</td>
+        <td>{row.source === "demo" ? "Demo" : "Công thức quán"}</td>
+        <td><button type="button" className="text-link" onClick={() => setForm(row)}>Sửa</button></td></tr>)}</tbody></table></div>}
+    <form className="stack" onSubmit={submit}>
+      <div className="filter-grid">
+        <label>Tên<input value={form.name} minLength={2} maxLength={60} required onChange={event => setForm({ ...form, name: event.target.value })} /></label>
+        <label>Mã<input value={form.code} pattern="[a-z0-9\-]+" maxLength={24} required onChange={event => setForm({ ...form, code: event.target.value })} /></label>
+        <label>Kcal mỗi 100 g/ml<input type="number" min={0} max={1000} required value={form.kcalPer100} onChange={event => setForm({ ...form, kcalPer100: Number(event.target.value) })} /></label>
+        <label>Nguồn số liệu<select value={form.source} onChange={event => setForm({ ...form, source: event.target.value as Ingredient["source"] })}>
+          <option value="recipe">Công thức quán</option><option value="demo">Dữ liệu demo</option></select></label>
+      </div>
+      {problem && <div className="alert" role="alert">{problem}</div>}
+      <button className="button" type="submit" disabled={busy}>{busy ? "Đang lưu…" : "Lưu nguyên liệu"}</button>
+    </form>
+  </details>;
+}
+
+function ProductForm({ item, ingredients, onClose, saved }: { item?: Product; ingredients: Ingredient[]; onClose: () => void; saved: () => Promise<void> }) {
   const [form, setForm] = useState<Editable>(() => item ?? blank);
   const [included, setIncluded] = useState(() => item?.includedToppings?.join(", ") ?? "");
   const [problem, setProblem] = useState("");
@@ -66,6 +132,10 @@ function ProductForm({ item, onClose, saved }: { item?: Product; onClose: () => 
       defaultChoice: defaultChoice({ code, choices, defaultChoice: preferred }).code }]);
   }
   const toppings = form.toppings ?? [];
+  const known = new Map(ingredients.map(row => [row.code, row]));
+  const preview = form.recipe?.lines.length ? withDerivedNutrition({ ...form, id: "", stock: 0 } as Product, known).nutrition : undefined;
+  const sizeLabels = new Map(form.groups.find(group => group.code === "size")?.choices.map(choice => [choice.code, choice.label]));
+  const sugarLabels = new Map(form.groups.find(group => group.code === "sugar")?.choices.map(choice => [choice.code, choice.label]));
   function changeTopping(index: number, changeValues: Partial<Topping>) {
     change("toppings", toppings.map((topping, at) => at === index ? { ...topping, ...changeValues } : topping));
   }
@@ -79,9 +149,12 @@ function ProductForm({ item, onClose, saved }: { item?: Product; onClose: () => 
         return choices ? choices.some(choice => choice.code === code) : code === undefined;
       };
       const profiles = form.nutrition?.profiles.filter(profile => validOption("size", profile.size) && validOption("sugar", profile.sugar));
-      const nutrition = form.nutrition && profiles?.length ? { ...form.nutrition, profiles } : null;
+      const recipe = form.recipe?.lines.length ? form.recipe : null;
+      // A recipe owns the numbers: stale manual or derived kcal is dropped so removing the recipe later cannot revive it.
+      const nutrition = !recipe && form.nutrition && profiles?.length ? { ...form.nutrition, profiles } : null;
+      const toppings = form.toppings?.map(({ kcal, ...topping }) => topping.ingredient ? topping : { ...topping, kcal });
       await api(item ? `/api/products/${item.id}` : "/api/products", item ? "PATCH" : "POST", {
-        ...form, nutrition, includedToppings: included.split(",").map(value => value.trim()).filter(Boolean),
+        ...form, nutrition, recipe, toppings, includedToppings: included.split(",").map(value => value.trim()).filter(Boolean),
       });
       await saved();
       onClose();
@@ -126,7 +199,13 @@ function ProductForm({ item, onClose, saved }: { item?: Product; onClose: () => 
           {group && group.choices.length < 6 && <button type="button" className="text-link" onClick={() => setGroup(code, [...group.choices, { code: "", label: "", extra: 0 }])}>Thêm tùy chọn</button>}
         </fieldset>;
       })}
-      <NutritionEditor groups={form.groups} value={form.nutrition} change={value => change("nutrition", value)} />
+      <RecipeEditor groups={form.groups} ingredients={ingredients} value={form.recipe} change={value => change("recipe", value)} />
+      {form.recipe?.lines.length ? <fieldset className="editor-group"><legend>Calo tự tính</legend>
+        {preview?.profiles.length ? <ul className="metadata">{preview.profiles.map((profile, index) => <li key={index}>
+          {[sizeLabels.get(profile.size ?? ""), sugarLabels.get(profile.sugar ?? "")].filter(Boolean).join(" · ") || "Mỗi phần"}: {profile.kcal} kcal</li>)}</ul>
+          : <p className="metadata">Chưa đủ dữ liệu để tính. Kiểm tra nguyên liệu, số gram từng size và mức đường (normal, less, none).</p>}
+        </fieldset>
+        : <NutritionEditor groups={form.groups} value={form.nutrition} change={value => change("nutrition", value)} />}
       <fieldset className="editor-group">
         <legend>Topping</legend>
         <div className="filter-grid two">
@@ -141,9 +220,16 @@ function ProductForm({ item, onClose, saved }: { item?: Product; onClose: () => 
             <label>Giá thêm (₫)<input type="number" min={0} max={10000000} value={topping.extra} required onChange={event => changeTopping(index, { extra: Number(event.target.value) })} /></label>
             <button type="button" className="icon-button" aria-label={`Bỏ topping ${topping.label}`} onClick={() => change("toppings", toppings.filter((_, at) => at !== index))}><X size={17} /></button>
           </div>
-          <div className="filter-grid two">
-            <label>Kcal mỗi phần topping<input type="number" min={0} max={5000} placeholder="Chưa có số liệu" value={topping.kcal ?? ""}
-              onChange={event => changeTopping(index, { kcal: event.target.value === "" ? undefined : Number(event.target.value) })} /></label>
+          <div className="filter-grid">
+            <label>Nguyên liệu tính calo<select value={topping.ingredient ?? ""} onChange={event => changeTopping(index, event.target.value
+              ? { ingredient: event.target.value, grams: topping.grams ?? 0 } : { ingredient: undefined, grams: undefined })}>
+              <option value="">Nhập kcal thủ công</option>
+              {ingredients.map(row => <option key={row.code} value={row.code}>{row.name}</option>)}
+            </select></label>
+            {topping.ingredient ? <label>Gram mỗi phần<input type="number" min={0} max={2000} step="any" required value={topping.grams ?? ""}
+              onChange={event => changeTopping(index, { grams: Number(event.target.value) })} /></label>
+              : <label>Kcal mỗi phần topping<input type="number" min={0} max={5000} placeholder="Chưa có số liệu" value={topping.kcal ?? ""}
+                onChange={event => changeTopping(index, { kcal: event.target.value === "" ? undefined : Number(event.target.value) })} /></label>}
             <label className="check-label"><input type="checkbox" checked={topping.available} onChange={event => changeTopping(index, { available: event.target.checked })} /> Còn bán {topping.label}</label>
           </div>
         </div>)}
@@ -207,18 +293,21 @@ function ToppingAvailability({ product, reload }: { product: Product; reload: ()
   </details>;
 }
 
-export function Products({ initial, owner }: { initial: Product[]; owner: boolean }) {
+export function Products({ initial, ingredients: initialIngredients, owner }: { initial: Product[]; ingredients: Ingredient[]; owner: boolean }) {
   const [products, setProducts] = useState(initial);
+  const [ingredients, setIngredients] = useState(initialIngredients);
   const [editing, setEditing] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const editItem = products.find(product => product.id === editing);
   const stockItem = products.find(product => product.id === adjusting);
   async function reload() { setProducts(await api<Product[]>("/api/products")); }
+  async function reloadIngredients() { setIngredients(await api<Ingredient[]>("/api/ingredients")); await reload(); }
   return <>
     <div className="page-intro seller-intro"><div><h1>Sản phẩm</h1><p>Danh mục đồ uống và tồn khả dụng.</p></div>
       {owner && <button type="button" className="button" onClick={() => { setAdjusting(null); setEditing("new"); }}><Plus size={18} /> Thêm món</button>}
     </div>
-    {editing && <ProductForm key={editing} item={editItem} onClose={() => setEditing(null)} saved={reload} />}
+    {owner && <IngredientsPanel ingredients={ingredients} saved={reloadIngredients} />}
+    {editing && <ProductForm key={editing} item={editItem} ingredients={ingredients} onClose={() => setEditing(null)} saved={reload} />}
     {stockItem && <StockForm key={stockItem.id} item={stockItem} onClose={() => setAdjusting(null)} saved={reload} />}
     <section className="panel inventory-panel">
       {products.length ? <div className="table-scroll"><table><thead><tr><th scope="col">Món</th><th scope="col">Giá</th>

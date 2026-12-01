@@ -1,9 +1,9 @@
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { cartItemFromOrder, CATEGORIES, localDate, MAX_TOPPINGS, normalize } from "../../lib/domain";
-import { estimateNutrition, type NutritionEstimate } from "../../lib/nutrition";
+import { estimateNutrition, nutritionBreakdown, type NutritionEstimate } from "../../lib/nutrition";
 import { searchProducts } from "../../lib/product-search";
-import { catalog, storeFaq } from "../catalog";
+import { catalog, ingredientList, storeFaq } from "../catalog";
 import { getCustomer } from "../customers";
 import { latestChatOrder, saveDraft, type ChatActor, type DraftQuote } from "../drafts";
 import { AppError } from "../errors";
@@ -55,7 +55,7 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
     return tool({ description, inputSchema: schema, execute: (input, { toolCallId }) => observe(name, toolCallId, input, () => action(schema.parse(input))) });
   }
   async function product(id: string) {
-    const [match] = await catalog(actor.storeId, { ids: [id] });
+    const [match] = await catalog(actor.storeId, { ids: [id], recipe: true });
     if (!match) throw new AppError(404, "Không tìm thấy món đang bán.");
     return match;
   }
@@ -111,6 +111,21 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         return { id, name, groups, toppings: toppings ?? [], maxToppings: maxToppings ?? MAX_TOPPINGS, includedToppings: includedToppings ?? [],
           flavor: flavor || undefined, ingredients: ingredients || undefined, defaultNutrition: estimateNutrition(item) };
       }),
+    get_nutrition_breakdown: define("get_nutrition_breakdown", "Giải thích kcal của một cấu hình món: kcal từng nguyên liệu trong công thức và từng topping gọi thêm. Chỉ dùng khi được hỏi calo gồm những gì. Lọc theo kcal dùng search_products, tổng giỏ dùng calculate_cart.",
+      z.strictObject({ productId: uuid, options: options.optional(), toppings: toppingCodes.optional() }),
+      async ({ productId, options, toppings }) => {
+        const item = await product(productId);
+        const configuration = configureProduct(item, options ?? {});
+        if (configuration.error) throw new AppError(422, "Lựa chọn không hợp lệ cho món này.");
+        if (configureToppings(item, toppings).error) throw new AppError(422, "Topping không hợp lệ cho món này.");
+        const known = new Map((await ingredientList(actor.storeId)).map(row => [row.code, row]));
+        const { estimate, lines, toppings: extra } = nutritionBreakdown(item, known, configuration.options, toppings);
+        return { id: item.id, name: item.name, options: configuration.options, kcal: estimate?.kcal, source: estimate?.source,
+          // Customers get the calories per ingredient; portion weights stay with the shop.
+          ingredients: lines?.map(({ name, grams, kcal }) => ({ name, kcal, ...(actor.kind === "SELLER" ? { grams } : {}) })),
+          toppings: extra,
+          note: lines ? undefined : estimate ? "Món chưa khai báo công thức, chỉ có tổng kcal." : "Chưa có số liệu calo cho cấu hình này." };
+      }),
     get_product_stock: define("get_product_stock", "Kiểm tra món có đủ tồn cho số lượng yêu cầu; với khách chỉ trả có/không.",
       z.strictObject({ productId: uuid, quantity: z.number().int().min(1).max(50).optional() }),
       async ({ productId, quantity = 1 }) => {
@@ -136,6 +151,11 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
       input => recommendCombos(actor.storeId, input)),
     create_draft_order: define("create_draft_order", "Ghi đơn nháp ngay khi có yêu cầu đặt rõ món và số lượng. Tự điền tùy chọn mặc định, kiểm tra tồn, kiểm mã và tính tổng. Đơn mới ở trạng thái chờ xác nhận.",
       draftInput, async input => ({ order: await saveDraft(actor, conversationId, requestId, input) })),
+    set_cart: define("set_cart", "Đặt giỏ hàng của khách trên trang giỏ hàng, KHÔNG tạo đơn. Gửi toàn bộ giỏ sau khi thêm, sửa hoặc bỏ món, gồm cả các dòng đang có trong giỏ hiện tại. Tách mỗi cấu hình thành một dòng. Dùng options cho size, đường và đá, toppings cho mã phần gọi thêm trên mỗi ly. Giao diện sẽ chuyển khách sang giỏ hàng để họ kiểm tra và tự gửi đơn.",
+      z.strictObject({ items: cart }), async ({ items }) => {
+        const result = await quoteCart(actor.slug, items, undefined, pricingCustomer({}));
+        return { cart: items, lines: result.items, total: result.total, accepting: result.accepting, warnings: result.warnings };
+      }),
     update_draft_order: define("update_draft_order", "Sửa đơn nháp theo mã và phiên bản từ get_order. Chọn quantityChange để đổi số lượng một dòng, toppingChange để đổi topping một dòng, hoặc items để sửa cả giỏ. Đổi một dòng giữ mọi lựa chọn khác. Khi gửi items, bỏ qua promotionCode để giữ mã hoặc dùng null để bỏ mã.",
       draftInput.extend({ reference, expectedVersion: z.number().int().min(1), items: cart.optional(),
         quantityChange: quantityChange.optional(), toppingChange: toppingChange.optional() }),

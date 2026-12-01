@@ -28,10 +28,7 @@ services:
       STAFF_PASSWORD: ${STAFF_PASSWORD:-}
       STORE_ADDRESS: ${STORE_ADDRESS:-Quầy nhận đồ TwoChickens}
       STORE_HOURS: ${STORE_HOURS:-08:00–21:00}
-      LLM_PROVIDER: ${LLM_PROVIDER:-bedrock}
-      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
-      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-}
-      AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai-compatible}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL_ID: ${OPENAI_MODEL_ID:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -43,6 +40,9 @@ services:
       DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-200000}
       PAYMENT_MODE: ${PAYMENT_MODE:-off}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
     depends_on:
       db:
         condition: service_healthy

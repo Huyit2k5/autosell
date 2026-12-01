@@ -1,18 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { EventStreamCodec } from "@smithy/eventstream-codec";
 import { money, normalize, type CartItem, type Order } from "../../src/lib/domain";
 
 type Use = { toolUseId: string; name: string; input: Record<string, unknown> };
 type ToolOutput = { ok?: false; message?: string; products?: { id: string; name: string; available: boolean; sku: string; price: number; estimate?: { kcal: number } }[];
-  ambiguous?: boolean; available?: boolean; order?: Order; total?: number; count?: number; revenue?: number;
+  ambiguous?: boolean; available?: boolean; order?: Order; cart?: CartItem[]; total?: number; count?: number; revenue?: number;
   from?: string; to?: string; combos?: { total: number; items: Order["items"] }[];
   candidates?: { name: string }[]; customer?: { id: string; name: string; purchases: { code: string }[] };
   answer?: string | null; promotions?: { code: string }[]; toppings?: { code: string; available: boolean }[];
-  nutrition?: { total?: { kcal: number; source: string } } };
+  nutrition?: { total?: { kcal: number; source: string } };
+  kcal?: number; source?: string; ingredients?: { name: string; kcal: number }[] };
 type Message = { role: "user" | "assistant"; content: { text?: string; toolUse?: Use; toolResult?: { toolUseId: string; content: { json?: ToolOutput; text?: string }[] } }[] };
 type FixtureRequest = { messages: Message[]; system?: { text?: string }[];
   toolConfig?: { tools?: { toolSpec: { name: string } }[] } };
+type CompletionRequest = { stream?: boolean; tools?: { function: { name: string } }[];
+  messages: { role: "system" | "user" | "assistant" | "tool"; content?: string | { text?: string }[] | null;
+    tool_calls?: { id: string; function: { name: string; arguments: string } }[]; tool_call_id?: string }[] };
 type Step = { name: string; input: Record<string, unknown> } | { text: string };
 
 function decide(request: FixtureRequest): Step {
@@ -36,16 +39,19 @@ function decide(request: FixtureRequest): Step {
   });
   const output = (name: string, index = 0) => outputs.filter(({ call }) => call.name === name)[index]?.result;
   const enabled = (name: string) => request.toolConfig?.tools?.some(entry => entry.toolSpec.name === name);
+  // Customers fill their cart; sellers still save a draft order.
+  const writeTool = enabled("set_cart") ? "set_cart" : "create_draft_order";
   if (input.trim() === "cho anh 1 ly tra dao di") {
-    const attempts = outputs.filter(({ call }) => call.name === "create_draft_order");
-    const draft = attempts.find(({ result }) => result?.order)?.result?.order;
-    if (draft) return { text: `Em đã chuẩn bị đơn ${draft.code}, chờ quán xác nhận.` };
+    const attempts = outputs.filter(({ call }) => call.name === writeTool);
+    const written = attempts.find(({ result }) => result?.order || result?.cart)?.result;
+    if (written?.order) return { text: `Em đã chuẩn bị đơn ${written.order.code}, chờ quán xác nhận.` };
+    if (written) return { text: "Em đã thêm 1 trà đào vào giỏ hàng." };
     const product = output("search_products")?.products?.[0];
-    if (!attempts.length && enabled("create_draft_order")) {
-      return { name: "create_draft_order", input: { items: [{ productId: "00000000-0000-4000-8000-000000000000", quantity: 1, options: {} }] } };
+    if (!attempts.length && enabled(writeTool)) {
+      return { name: writeTool, input: { items: [{ productId: "00000000-0000-4000-8000-000000000000", quantity: 1, options: {} }] } };
     }
-    if (product) return { name: "create_draft_order", input: { items: [{ productId: product.id, quantity: 1, options: {} }] } };
-    if (attempts.length) return { text: attempts[0].result?.message ?? "Chưa tạo được đơn." };
+    if (product) return { name: writeTool, input: { items: [{ productId: product.id, quantity: 1, options: {} }] } };
+    if (attempts.length) return { text: attempts[0].result?.message ?? "Chưa thực hiện được." };
     return { name: "search_products", input: { query: "trà đào" } };
   }
   const mixedToppings = input.includes("mot ly m it ngot, mot ly l khong da them pudding");
@@ -65,15 +71,15 @@ function decide(request: FixtureRequest): Step {
       ? [{ ...item, options: {}, toppings: ["tran-chau-den"] }]
       : [{ ...item, options: { size: "m", sugar: "less" } }, { ...item, options: { size: "l", ice: "none" }, toppings: ["pudding"] }];
     if (confirmToppings) {
-      const draft = output("create_draft_order")?.order;
-      return draft ? { text: `Đã lưu đơn ${draft.code}, đang chờ xác nhận.` } : { name: "create_draft_order", input: { items } };
+      const written = output(writeTool);
+      return written ? { text: written.order ? `Đã lưu đơn ${written.order.code}, đang chờ xác nhận.` : "Em đã cập nhật giỏ hàng." } : { name: writeTool, input: { items } };
     }
     const quote = output("calculate_cart");
     return quote ? { text: `${extraPearl ? "Trân châu đen đã có sẵn và bạn muốn gọi thêm một phần. " : ""}Tổng ${money(quote.total!)}. Bạn muốn chốt không ạ?` }
       : { name: "calculate_cart", input: { items } };
   }
   const exceedsStock = /^dat 50 ly tra sua tran chau\b/.test(input);
-  if (exceedsStock && output("create_draft_order")?.ok === false) return { text: "" };
+  if (exceedsStock && output(writeTool)?.ok === false) return { text: "" };
   const failure = outputs.find(({ result }) => result?.ok === false)?.result;
   if (failure) return { text: `Em chưa hoàn tất yêu cầu. ${failure.message}` };
   const catalog = output("check_catalog");
@@ -93,6 +99,15 @@ function decide(request: FixtureRequest): Step {
     return faq ? { text: faq.answer ?? "Quán chưa công bố chính sách đổi trả." }
       : { name: "get_store_faq", input: { topic: "RETURNS" } };
   }
+  if (input.includes("gom nhung gi") && input.includes("kcal")) {
+    const tea = output("search_products")?.products?.[0];
+    if (!tea) return { name: "search_products", input: { query: "trà đào" } };
+    const detail = output("get_nutrition_breakdown");
+    if (!detail) return { name: "get_nutrition_breakdown", input: { productId: tea.id, options: { size: "m", sugar: "less" }, toppings: ["thach-dua"] } };
+    return { text: detail.ingredients?.length
+      ? `Ly này khoảng ${detail.kcal} kcal ước tính: ${detail.ingredients.map(row => `${row.name} ${row.kcal} kcal`).join(", ")}, cộng thạch dừa.`
+      : `Món này chưa khai báo công thức, chỉ có tổng ${detail.kcal} kcal.` };
+  }
   if (input.includes("tra trai cay it ngot") && /duoi (145|150) kcal/.test(input)) {
     const strict = input.includes("duoi 145");
     const first = output("search_products");
@@ -104,7 +119,7 @@ function decide(request: FixtureRequest): Step {
     }
     if (strict) return { text: first.products?.length ? first.products[0].name : "Không có món đã xác minh đáp ứng đủ giới hạn." };
     const before = first.products?.[0], after = withTopping?.products?.[0];
-    return { text: before && after ? `${before.name} ít ngọt ${before.estimate?.kcal} kcal. Thêm thạch dừa là ${after.estimate?.kcal} kcal và ${money(after.price)}. Số liệu ước tính từ dữ liệu demo.`
+    return { text: before && after ? `${before.name} ít ngọt ${before.estimate?.kcal} kcal. Thêm thạch dừa là ${after.estimate?.kcal} kcal và ${money(after.price)}. Số liệu chỉ là ước tính.`
       : "Chưa có món phù hợp." };
   }
   if (input.includes("tong tien va calo") || input.includes("tra sua o long size m bao nhieu kcal")) {
@@ -119,7 +134,7 @@ function decide(request: FixtureRequest): Step {
       { productId: cake!.id, quantity: 1, options: {} },
     ] : [{ productId: tea.id, quantity: 1, options: { size: "m" } }] } };
     const nutrition = quote.nutrition?.total;
-    return { text: nutrition ? `Tổng ${money(quote.total!)} và ${nutrition.kcal} kcal ước tính (dữ liệu ${nutrition.source}).`
+    return { text: nutrition ? `Tổng ${money(quote.total!)} và ${nutrition.kcal} kcal ước tính.`
       : "Quán chưa có số liệu calo cho món này." };
   }
   if (input.includes("tra trai cay duoi 40.000") && input.includes("it ngot")) {
@@ -196,10 +211,14 @@ function decide(request: FixtureRequest): Step {
       return [{ productId: product.id, quantity, options }];
     });
     if (!items.length) return { text: "Em chưa tìm thấy món phù hợp. Bạn có thể cho rõ tên món không?" };
-    if (exceedsStock) return { name: "create_draft_order", input: { items } };
+    if (exceedsStock) return { name: writeTool, input: { items } };
     if (wantsTea && !output("get_product_options")) return { name: "get_product_options", input: { productId: items[0].productId } };
     if (!output("get_product_stock")) return { name: "get_product_stock", input: { productId: items[0].productId, quantity: items[0].quantity } };
     if (!output("get_product_stock")?.available) return { text: "Món không đủ số lượng bạn yêu cầu. Bạn có muốn giảm số lượng không?" };
+    const chosen = /size|ngot|mac dinh|nhu thuong|khong da|them |topping/.test(input);
+    if (requestsOrder && writeTool === "set_cart" && wantsTea && !chosen) {
+      return { text: "Bạn lấy size M hay L, mấy phần đường, và có thêm topping như pudding không ạ?" };
+    }
     if (!requestsOrder && /ma giam|uu dai/.test(input)) {
       const offers = output("get_applicable_promotions");
       if (!offers) return { name: "get_applicable_promotions", input: { items } };
@@ -219,50 +238,61 @@ function decide(request: FixtureRequest): Step {
     const cart = { items, ...(promotionCode ? { promotionCode } : {}), ...(contact?.customer ? { customerId: contact.customer.id } : {}) };
     if (!output("calculate_cart")) return { name: "calculate_cart", input: cart };
     if (quoteOnly) return { text: `Tổng theo báo giá hiện tại là ${output("calculate_cart")?.total} ₫.` };
-    const draft = output("create_draft_order")?.order;
-    if (!draft) return { name: "create_draft_order", input: cart };
-    return { text: `Em đã chuẩn bị đơn ${draft.code}. Đơn đang chờ cửa hàng xác nhận.` };
+    const written = output(writeTool);
+    if (!written) return { name: writeTool, input: writeTool === "set_cart" ? { items } : cart };
+    return { text: written.order ? `Em đã chuẩn bị đơn ${written.order.code}. Đơn đang chờ cửa hàng xác nhận.` : "Em đã cập nhật giỏ hàng của anh/chị." };
   }
-  return { text: "Em có thể giúp bạn tìm món hoặc chuẩn bị đơn. Bạn muốn đặt món nào?" };
+  return { text: "Em có thể giúp anh/chị tìm món hoặc chuẩn bị giỏ. Anh/chị muốn gọi món nào ạ?" };
 }
 
-const encoder = new TextEncoder();
-const codec = new EventStreamCodec(value => new TextDecoder().decode(value), value => encoder.encode(value));
-const frame = (event: string, body: unknown) => codec.encode({ headers: {
-  ":message-type": { type: "string", value: "event" }, ":event-type": { type: "string", value: event },
-  ":content-type": { type: "string", value: "application/json" },
-}, body: encoder.encode(JSON.stringify(body)) });
+const textOf = (content: CompletionRequest["messages"][number]["content"]) =>
+  typeof content === "string" ? content : content?.map(part => part.text ?? "").join("") ?? "";
 
-export function createBedrockFixture() {
+// decide() reasons over a neutral message shape, so translate the OpenAI chat-completions request into it.
+function toFixtureRequest({ messages, tools }: CompletionRequest): FixtureRequest {
+  const history: Message[] = [];
+  for (const message of messages) {
+    if (message.role === "system") continue;
+    if (message.role === "tool") {
+      history.push({ role: "user", content: [{ toolResult: { toolUseId: message.tool_call_id!, content: [{ text: textOf(message.content) }] } }] });
+    } else if (message.role === "assistant") {
+      history.push({ role: "assistant", content: [
+        ...(textOf(message.content) ? [{ text: textOf(message.content) }] : []),
+        ...(message.tool_calls ?? []).map(call => ({ toolUse: { toolUseId: call.id, name: call.function.name, input: JSON.parse(call.function.arguments || "{}") as Record<string, unknown> } })),
+      ] });
+    } else history.push({ role: "user", content: [{ text: textOf(message.content) }] });
+  }
+  return { messages: history, system: messages.filter(message => message.role === "system").map(message => ({ text: textOf(message.content) })),
+    toolConfig: { tools: tools?.map(entry => ({ toolSpec: { name: entry.function.name } })) } };
+}
+
+export function createModelFixture() {
   return createServer(async (request, response) => {
     try {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
-      const step = decide(JSON.parse(Buffer.concat(chunks).toString("utf8")) as FixtureRequest);
-      const turn = "text" in step ? { text: step.text } : { toolUse: { name: step.name, toolUseId: randomUUID(), input: step.input } };
-      const stopReason = "toolUse" in turn ? "tool_use" : "end_turn";
-      const usage = { inputTokens: 110, outputTokens: 18, totalTokens: 128 };
-      if (!request.url?.endsWith("/converse-stream")) {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as CompletionRequest;
+      const step = decide(toFixtureRequest(body));
+      const call = "name" in step ? { id: randomUUID(), type: "function", function: { name: step.name, arguments: JSON.stringify(step.input) } } : undefined;
+      const finish = call ? "tool_calls" : "stop";
+      const usage = { prompt_tokens: 110, completion_tokens: 18, total_tokens: 128 };
+      const envelope = { id: "chatcmpl-fixture", created: 0, model: "autosell-model-fixture" };
+      if (!body.stream) {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ output: { message: { role: "assistant", content: [turn] } }, stopReason, usage, metrics: { latencyMs: 1 } }));
+        response.end(JSON.stringify({ ...envelope, object: "chat.completion", usage, choices: [{ index: 0, finish_reason: finish,
+          message: { role: "assistant", content: "text" in step ? step.text : null, ...(call ? { tool_calls: [call] } : {}) } }] }));
         return;
       }
-      response.writeHead(200, { "content-type": "application/vnd.amazon.eventstream" });
-      response.write(frame("messageStart", { role: "assistant" }));
-      if ("toolUse" in turn && turn.toolUse) {
-        const { name, toolUseId, input } = turn.toolUse;
-        response.write(frame("contentBlockStart", { contentBlockIndex: 0, start: { toolUse: { name, toolUseId } } }));
-        response.write(frame("contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: JSON.stringify(input) } } }));
-      } else {
-        response.write(frame("contentBlockDelta", { contentBlockIndex: 0, delta: { text: turn.text } }));
-      }
-      response.write(frame("contentBlockStop", { contentBlockIndex: 0 }));
-      response.write(frame("messageStop", { stopReason }));
-      response.end(frame("metadata", { usage, metrics: { latencyMs: 1 } }));
+      const event = (data: unknown) => `data: ${JSON.stringify({ ...envelope, object: "chat.completion.chunk", ...(data as object) })}\n\n`;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(event({ choices: [{ index: 0, finish_reason: null, delta: { role: "assistant",
+        ...("text" in step ? { content: step.text } : { content: null, tool_calls: [{ index: 0, ...call }] }) } }] }));
+      response.write(event({ choices: [{ index: 0, finish_reason: finish, delta: {} }], usage }));
+      response.end("data: [DONE]\n\n");
     } catch (error) {
-      console.error("Bedrock test fixture failed", error);
+      console.error("Model test fixture failed", error);
       if (!response.headersSent) response.writeHead(500, { "content-type": "application/json" });
-      response.end(JSON.stringify({ message: "Bedrock test fixture failed." }));
+      response.end(JSON.stringify({ message: "Model test fixture failed." }));
     }
   });
 }

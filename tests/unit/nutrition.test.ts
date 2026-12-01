@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { estimateCartNutrition, estimateNutrition } from "../../src/lib/nutrition";
-import type { Product } from "../../src/lib/domain";
+import { estimateCartNutrition, estimateNutrition, nutritionBreakdown, withDerivedNutrition } from "../../src/lib/nutrition";
+import type { Ingredient, Product } from "../../src/lib/domain";
 
 const tea: Product = {
   id: "tea", sku: "TC01", name: "Trà đào", category: "Trà trái cây", description: "", image: "", price: 32000, stock: 7, active: true,
@@ -38,5 +38,47 @@ describe("menu nutrition", () => {
       lines: [{ kcal: 145, source: "demo" }, { kcal: 135, source: "recipe" }], total: { kcal: 425, source: "demo" },
     });
     expect(estimateCartNutrition(items, [tea]).total).toBeUndefined();
+  });
+});
+
+describe("recipe nutrition", () => {
+  const ingredients = new Map<string, Ingredient>([
+    ["syrup-duong", { code: "syrup-duong", name: "Syrup đường", kcalPer100: 200, source: "recipe" }],
+    ["syrup-dao", { code: "syrup-dao", name: "Syrup đào", kcalPer100: 250, source: "recipe" }],
+    ["thach-dua", { code: "thach-dua", name: "Thạch dừa", kcalPer100: 150, source: "recipe" }],
+  ]);
+  const peach: Product = { ...tea, nutrition: null, toppings: [{ code: "thach-dua", label: "Thạch dừa", extra: 5000, available: true, ingredient: "thach-dua", grams: 20 }],
+    recipe: { iceUnchanged: true, lines: [
+      { ingredient: "syrup-dao", grams: { m: 30, l: 40 } },
+      { ingredient: "syrup-duong", grams: { m: 20, l: 25 }, sugarScaled: true },
+    ] } };
+
+  it("derives every size and sugar level plus topping kcal, so a new product needs no typed numbers", () => {
+    const menu = withDerivedNutrition(peach, ingredients);
+    expect(menu.nutrition).toMatchObject({ source: "recipe", iceUnchanged: true });
+    expect(estimateNutrition(menu)).toEqual({ kcal: 115, source: "recipe" });
+    expect(estimateNutrition(menu, { size: "l", sugar: "less" }, ["thach-dua"])).toEqual({ kcal: 100 + 25 + 30, source: "recipe" });
+  });
+
+  it("follows an edited ingredient and labels demo data", () => {
+    const edited = new Map(ingredients).set("syrup-dao", { ...ingredients.get("syrup-dao")!, kcalPer100: 300, source: "demo" });
+    expect(estimateNutrition(withDerivedNutrition(peach, edited), { sugar: "less" })).toEqual({ kcal: 110, source: "demo" });
+  });
+
+  it("gives no number when an ingredient, size amount or sugar level is unknown", () => {
+    const missing = new Map(ingredients);
+    missing.delete("syrup-duong");
+    expect(withDerivedNutrition(peach, missing).nutrition).toBeNull();
+    expect(withDerivedNutrition({ ...peach, recipe: { lines: [{ ingredient: "syrup-dao", grams: { m: 30 } }] } }, ingredients).nutrition?.profiles)
+      .toEqual([{ size: "m", sugar: "normal", kcal: 75 }, { size: "m", sugar: "less", kcal: 75 }]);
+    const odd = { ...peach, groups: tea.groups.map(group => group.code === "sugar" ? { ...group, choices: [{ code: "extra", label: "Thêm đường", extra: 0 }] } : group) };
+    expect(withDerivedNutrition(odd, ingredients).nutrition).toBeNull();
+  });
+
+  it("breaks one configuration down into lines that add up to its kcal", () => {
+    const menu = withDerivedNutrition(peach, ingredients);
+    const { estimate, lines, toppings } = nutritionBreakdown(menu, ingredients, { size: "m", sugar: "less" }, ["thach-dua"]);
+    expect(lines).toEqual([{ ingredient: "syrup-dao", name: "Syrup đào", grams: 30, kcal: 75 }, { ingredient: "syrup-duong", name: "Syrup đường", grams: 10, kcal: 20 }]);
+    expect(lines!.reduce((sum, line) => sum + line.kcal, 0) + toppings.reduce((sum, row) => sum + row.kcal, 0)).toBe(estimate!.kcal);
   });
 });

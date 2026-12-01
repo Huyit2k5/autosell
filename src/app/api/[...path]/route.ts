@@ -5,7 +5,7 @@ import { localDate, STORE_NAME } from "@/lib/domain";
 import { assertOrigin, clientKey, guest, GUEST_AGE, GUEST_COOKIE, limit, login, logout, requireSeller, seller, SELLER_AGE, SELLER_COOKIE, setCookie } from "@/server/auth";
 import { conversationActions, getChatState } from "@/server/agent/conversations";
 import { openChat } from "@/server/agent/runner";
-import { adjustStock, catalog, publicStore, saveProduct, setToppingAvailability, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
+import { adjustStock, catalog, ingredientList, publicStore, saveIngredient, saveProduct, setToppingAvailability, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { AppError } from "@/server/errors";
 import { advanceOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
@@ -84,7 +84,7 @@ async function route(request: NextRequest, { params }: Context) {
           if (!current) await limit(`guest-start:${clientKey(request)}`, 100, 600);
           const session = current ?? (await guest(request, true))!;
           await limit(`chat-session:${session.hash}`, 8, 60);
-          const response = chatResponse(await openChat({ kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: session.hash }, input.message, request.signal));
+          const response = chatResponse(await openChat({ kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: session.hash }, input.message, request.signal, input.cart));
           if (session.newToken) setCookie(response, GUEST_COOKIE, session.newToken, GUEST_AGE, request);
           return response;
         }
@@ -190,6 +190,11 @@ async function route(request: NextRequest, { params }: Context) {
         const input = verify.adjustment.parse(await body(request));
         return respond(await adjustStock(user.storeId, user.id, verify.uuid.parse(id), input.delta, input.reason, input.requestKey));
       }
+    }
+    if (area === "ingredients" && !id) {
+      const user = await requireSeller(request, method !== "GET");
+      if (method === "GET") return respond(await ingredientList(user.storeId));
+      if (method === "POST") return respond(await saveIngredient(user.storeId, verify.ingredientInput.parse(await body(request))));
     }
     if (area === "store" && id === "settings" && !operation) {
       const user = await requireSeller(request, true);

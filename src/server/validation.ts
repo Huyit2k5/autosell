@@ -6,6 +6,10 @@ const group = z.enum(["size", "sugar", "ice"]);
 const key = z.string().min(1).max(24).regex(/^[a-z0-9-]+$/);
 const amount = z.number().int().min(0).max(10000000);
 const kcal = z.number().int().min(0).max(5000);
+const portion = z.number().min(0).max(2000);
+export const ingredientInput = z.strictObject({
+  code: key, name: z.string().trim().min(2).max(60), kcalPer100: z.number().int().min(0).max(1000), source: z.enum(["recipe", "demo"]),
+});
 export const options = z.partialRecord(group, key);
 export const toppingCodes = z.array(key).max(MAX_TOPPINGS)
   .refine(codes => new Set(codes).size === codes.length, "Mỗi loại topping thêm tối đa một phần trên mỗi ly.");
@@ -37,7 +41,8 @@ export const transition = z.object({
   version: z.number().int().min(1),
   reason: z.string().trim().max(200).optional(),
 }).refine(value => value.to !== "CANCELLED" || !!value.reason, "Vui lòng nhập lý do hủy.");
-export const chatMessage = z.strictObject({ message: z.string().trim().min(1).max(1600) });
+// cart is the customer's current cart page, so the agent edits it instead of overwriting it blindly.
+export const chatMessage = z.strictObject({ message: z.string().trim().min(1).max(1600), cart: cart.optional() });
 export const approvalVersion = z.strictObject({ expected_order_version: z.number().int().min(1) });
 export const draftApproval = approvalVersion.extend({ approval_nonce: z.string().regex(/^[\w-]{43}$/) });
 export const mockOutcome = z.strictObject({ outcome: z.enum(["PAID", "FAILED"]) });
@@ -56,9 +61,13 @@ export const productInput = z.object({
     iceUnchanged: z.boolean(),
     profiles: z.array(z.strictObject({ size: key.optional(), sugar: key.optional(), kcal })).min(1).max(36),
   }).nullable().optional(),
+  recipe: z.strictObject({
+    lines: z.array(z.strictObject({ ingredient: key, grams: z.record(z.string().regex(/^([a-z0-9-]{1,24}|_)$/), portion), sugarScaled: z.boolean().optional() })).min(1).max(20),
+    iceUnchanged: z.boolean().optional(),
+  }).nullable().optional(),
   includedToppings: z.array(z.string().trim().min(1).max(40)).max(6).optional(),
   maxToppings: z.number().int().min(0).max(MAX_TOPPINGS).optional(),
-  toppings: z.array(z.strictObject({ code: key, label: z.string().trim().min(1).max(40), extra: amount, available: z.boolean(), kcal: kcal.optional() })).max(12).optional(),
+  toppings: z.array(z.strictObject({ code: key, label: z.string().trim().min(1).max(40), extra: amount, available: z.boolean(), kcal: kcal.optional(), ingredient: key.optional(), grams: portion.optional() })).max(12).optional(),
   groups: z.array(z.object({
     code: group,
     defaultChoice: key.optional(),
@@ -74,6 +83,19 @@ export const productInput = z.object({
   }
   if (product.toppings && new Set(product.toppings.map(topping => topping.code)).size !== product.toppings.length) {
     context.addIssue({ code: "custom", message: "Mã topping đang bị trùng." });
+  }
+  if (product.toppings?.some(topping => topping.ingredient !== undefined && topping.grams === undefined)) {
+    context.addIssue({ code: "custom", message: "Topping gắn nguyên liệu cần nhập số gram mỗi phần." });
+  }
+  if (product.recipe) {
+    const sizes = product.groups.find(group => group.code === "size")?.choices.map(choice => choice.code) ?? ["_"];
+    const ingredientCodes = product.recipe.lines.map(line => line.ingredient);
+    if (new Set(ingredientCodes).size !== ingredientCodes.length) {
+      context.addIssue({ code: "custom", message: "Mỗi nguyên liệu chỉ nên xuất hiện một lần trong công thức." });
+    }
+    if (product.recipe.lines.some(line => Object.keys(line.grams).length !== sizes.length || sizes.some(size => line.grams[size] === undefined))) {
+      context.addIssue({ code: "custom", message: "Mỗi nguyên liệu cần số gram cho đúng các size của món." });
+    }
   }
   const profiles = product.nutrition?.profiles;
   if (profiles) {

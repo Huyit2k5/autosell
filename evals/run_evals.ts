@@ -17,7 +17,7 @@ const groupLabels = {
 type Group = keyof typeof groupLabels;
 type ScenarioItem = { sku: string; quantity: number; options?: Options; toppings?: string[]; unitPrice?: number };
 type Expectation = {
-  http?: number; noOrder?: boolean; noTools?: boolean; reply?: string; products?: string[];
+  http?: number; noOrder?: boolean; cart?: boolean; noTools?: boolean; reply?: string; products?: string[];
   items?: Record<string, number>; options?: Record<string, Options>; total?: number; discount?: number;
   lines?: ScenarioItem[];
   tools?: string[]; excludedTools?: string[]; warning?: boolean; orderStatus?: string;
@@ -187,13 +187,14 @@ async function main() {
       }).length;
       traces.push({ visible: expectedTrace.length, recorded: matched });
       const order = events.findLast(event => event.type === "order")?.order;
+      const cart = events.findLast(event => event.type === "cart")?.items;
       const reply = events.filter(event => event.type === "text").map(event => event.text).join("");
       result.calls.push(...calls.map(row => `${row.tool} (${row.resultStatus})`));
       if (reply.trim()) result.reply = [result.reply, reply.trim()].filter(Boolean).join(" · ").slice(0, 450);
       verify(run.state === "OK" && events.at(-1)?.type === "done" && !events.some(event => event.type === "error"),
         `Chat stream did not finish successfully (${run.state})`);
       verify(reply.trim(), "Model returned no user-facing reply");
-      return { order, reply, calls, products: events.findLast(event => event.type === "products")?.products.map(product => product.sku) ?? [] };
+      return { order, cart, reply, calls, products: events.findLast(event => event.type === "products")?.products.map(product => product.sku) ?? [] };
     }
 
     function verifyLines(items: OrderLine[], expected: ScenarioItem[]) {
@@ -210,6 +211,7 @@ async function main() {
     }
 
     async function verifyChat(output: Awaited<ReturnType<typeof chat>>, expected: Expectation) {
+      if (expected.cart) verify(!output.order, "A cart update must not create an order");
       if (expected.noOrder) verify(!output.order, "Unexpected order action");
       if (expected.noTools) verify(output.calls.length === 0, "Unexpected tool call");
       if (expected.reply) verify(new RegExp(expected.reply, "is").test(normalize(output.reply)), "Reply did not match the expected intent or clarification");
@@ -217,10 +219,14 @@ async function main() {
         const actual = new Set(output.products);
         verify(actual.size === expected.products.length && expected.products.every(sku => actual.has(sku)), "Product cards differ from the expected filter");
       }
+      if (expected.cart) verify(output.cart?.length, "No cart update was returned");
+      else verify(!output.cart, "Unexpected cart update");
+      const rows = expected.cart ? output.cart : output.order?.items;
       if (expected.items) {
-        verify(output.order?.status === "PENDING_CONFIRMATION", "No draft order was returned");
+        verify(expected.cart || output.order?.status === "PENDING_CONFIRMATION", "No draft order was returned");
+        verify(rows, "No lines were returned");
         const quantities = new Map<string, number>();
-        for (const item of output.order.items) {
+        for (const item of rows) {
           const sku = skus.get(item.productId) ?? "unknown";
           quantities.set(sku, (quantities.get(sku) ?? 0) + item.quantity);
           for (const [key, value] of Object.entries(expected.options?.[sku] ?? {})) verify(item.options[key as keyof Options] === value, `Incorrect ${key} option for ${sku}`);
@@ -228,11 +234,14 @@ async function main() {
         verify(quantities.size === Object.keys(expected.items).length && Object.entries(expected.items).every(([sku, quantity]) => quantities.get(sku) === quantity), "Draft items or quantities differ");
       }
       if (expected.lines) {
-        verify(output.order?.status === "PENDING_CONFIRMATION", "No draft order was returned");
-        verifyLines(output.order.items, expected.lines);
+        verify(expected.cart || output.order?.status === "PENDING_CONFIRMATION", "No draft order was returned");
+        verify(rows, "No lines were returned");
+        verifyLines(rows as OrderLine[], expected.lines);
       }
-      if (expected.total !== undefined) verify(output.order?.total === expected.total, "Draft total differs");
-      if (expected.discount !== undefined) verify(output.order?.discount === expected.discount, "Draft discount differs");
+      // A cart carries no prices, so price it the way the cart page does.
+      const priced = expected.cart && output.cart ? await json<{ total: number; discount: number }>(await client(origin)(`${shop}/quote`, { items: output.cart })) : output.order;
+      if (expected.total !== undefined) verify(priced?.total === expected.total, "Draft total differs");
+      if (expected.discount !== undefined) verify(priced?.discount === expected.discount, "Draft discount differs");
       for (const tool of expected.tools ?? []) verify(output.calls.some(row => row.tool === tool && row.resultStatus === "OK"), `Missing successful tool ${tool}`);
       for (const tool of expected.excludedTools ?? []) verify(!output.calls.some(row => row.tool === tool), `Unexpected tool ${tool}`);
       if ((expected.items || expected.lines) && output.order) {
@@ -333,7 +342,7 @@ async function main() {
   const missingTools = toolsExpected.filter(name => !toolsSucceeded.has(name));
   const chatCases = cases.filter(test => test.action === "chat" || test.action === "edit").map(test => test.id);
   const cell = (value?: string) => (value ?? "").replace(/[|\r\n]/g, " ").replaceAll("<", "&lt;");
-  const report = ["# AutoSell AI eval", "", app.fixture ? "Lượt eval dùng Bedrock fixture cục bộ để kiểm tra luồng ứng dụng." : "Lượt eval dùng API model đã cấu hình.",
+  const report = ["# AutoSell AI eval", "", app.fixture ? "Lượt eval dùng model fixture cục bộ để kiểm tra luồng ứng dụng." : "Lượt eval dùng API model đã cấu hình.",
     `Các lượt chạy ghi nhận mô hình ${[...modelIds].join(", ") || "chưa xác định"}.`,
     ...(selected.size ? [`Các ca được chọn gồm ${cases.map(test => test.id).join(", ")}.`] : []), "",
     "| Chỉ số | Kết quả |", "|---|---:|",

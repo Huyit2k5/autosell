@@ -35,8 +35,9 @@ export function setCookie(response: NextResponse, name: string, value: string, m
 }
 
 export function assertOrigin(request: NextRequest) {
-  const allowed = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).origin : request.nextUrl.origin;
-  if (request.headers.get("origin") !== allowed) throw new AppError(403, "Yêu cầu có nguồn không hợp lệ.");
+  const allowed = [process.env.APP_ORIGIN || request.nextUrl.origin, ...(process.env.EXTRA_ALLOWED_ORIGINS?.split(",") ?? [])]
+    .flatMap(origin => origin.trim() ? [new URL(origin.trim()).origin] : []);
+  if (!allowed.includes(request.headers.get("origin") ?? "")) throw new AppError(403, "Yêu cầu có nguồn không hợp lệ.");
 }
 
 export function clientKey(request: NextRequest) {

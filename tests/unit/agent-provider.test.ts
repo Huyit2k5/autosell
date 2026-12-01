@@ -4,9 +4,8 @@ import { z } from "zod";
 import { agentModel } from "../../src/server/agent/model";
 
 beforeEach(() => {
-  vi.stubEnv("AUTOSELL_BEDROCK_FIXTURE_PORT", undefined);
+  vi.stubEnv("AUTOSELL_MODEL_FIXTURE_PORT", undefined);
   vi.stubEnv("OPENAI_BASE_URL", undefined);
-  vi.stubEnv("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", undefined);
 });
 
 afterEach(() => {
@@ -14,24 +13,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const bedrockReply = {
-  output: { message: { role: "assistant", content: [{ text: "Model ready" }] } },
-  stopReason: "end_turn",
-  usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
-  metrics: { latencyMs: 1 },
-};
+const chatReply = { choices: [{ index: 0, message: { role: "assistant", content: "Model ready" }, finish_reason: "stop" }] };
 
 it.each([
-  {
-    provider: "bedrock", modelEnv: "BEDROCK_MODEL_ID", keyEnv: "AWS_BEARER_TOKEN_BEDROCK",
-    url: "https://bedrock-runtime.ap-southeast-1.amazonaws.com/model/test-model/converse",
-    header: "Authorization", value: "Bearer test-key", response: bedrockReply,
-  },
   {
     provider: "openai", modelEnv: "OPENAI_MODEL_ID", keyEnv: "OPENAI_API_KEY",
     url: "https://api.openai.com/v1/chat/completions",
     header: "Authorization", value: "Bearer test-key",
-    response: { choices: [{ index: 0, message: { role: "assistant", content: "Model ready" }, finish_reason: "stop" }] },
+    response: chatReply,
   },
   {
     provider: "gemini", modelEnv: "GEMINI_MODEL_ID", keyEnv: "GEMINI_API_KEY",
@@ -41,7 +30,6 @@ it.each([
   },
 ])("uses the configured API key and model for $provider", async ({ provider, modelEnv, keyEnv, url, header, value, response }) => {
   vi.stubEnv("LLM_PROVIDER", provider);
-  vi.stubEnv("AWS_REGION", "ap-southeast-1");
   vi.stubEnv(modelEnv, "test-model");
   vi.stubEnv(keyEnv, "test-key");
   const send = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) => Response.json(response));
@@ -54,22 +42,6 @@ it.each([
   const [target, options] = send.mock.calls[0];
   expect(String(target)).toBe(url);
   expect(new Headers(options?.headers).get(header)).toBe(value);
-});
-
-it("uses SigV4 credentials for Bedrock when the API key is empty", async () => {
-  vi.stubEnv("LLM_PROVIDER", undefined);
-  vi.stubEnv("BEDROCK_MODEL_ID", "test-model");
-  vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "");
-  vi.stubEnv("AWS_PROFILE", undefined);
-  vi.stubEnv("AWS_ACCESS_KEY_ID", "local-test-access-key");
-  vi.stubEnv("AWS_SECRET_ACCESS_KEY", "local-test-secret-key");
-  vi.stubEnv("AWS_SESSION_TOKEN", undefined);
-  const send = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) => Response.json(bedrockReply));
-  vi.stubGlobal("fetch", send);
-
-  await generateText({ model: agentModel(), prompt: "Ready?", maxRetries: 0 });
-  const [, options] = send.mock.calls[0];
-  expect(new Headers(options?.headers).get("authorization")).toMatch(/^AWS4-HMAC-SHA256 Credential=local-test-access-key\//);
 });
 
 function setCompatibleEnv() {
@@ -129,18 +101,26 @@ it("fails early with the missing setting or an invalid base URL", () => {
   expect(() => agentModel()).toThrow("LLM_PROVIDER");
 });
 
+it("defaults to the OpenAI-compatible provider and rejects Bedrock", () => {
+  setCompatibleEnv();
+  vi.stubEnv("LLM_PROVIDER", undefined);
+  expect(agentModel().modelId).toBe("test-model");
+  vi.stubEnv("LLM_PROVIDER", "bedrock");
+  expect(() => agentModel()).toThrow("LLM_PROVIDER");
+});
+
 it("keeps the loopback fixture isolated from configured provider keys", async () => {
   vi.stubEnv("LLM_PROVIDER", "openai");
-  vi.stubEnv("AUTOSELL_BEDROCK_FIXTURE_PORT", "39001");
+  vi.stubEnv("AUTOSELL_MODEL_FIXTURE_PORT", "39001");
   vi.stubEnv("APP_ORIGIN", "http://localhost:3100");
-  vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "real-key-placeholder");
-  const send = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) => Response.json(bedrockReply));
+  vi.stubEnv("OPENAI_API_KEY", "real-key-placeholder");
+  const send = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) => Response.json(chatReply));
   vi.stubGlobal("fetch", send);
 
   const model = agentModel();
-  expect(model.modelId).toBe("autosell-bedrock-fixture");
+  expect(model.modelId).toBe("autosell-model-fixture");
   await generateText({ model, prompt: "Ready?", maxRetries: 0 });
   const [target, options] = send.mock.calls[0];
-  expect(String(target)).toBe("http://127.0.0.1:39001/model/autosell-bedrock-fixture/converse");
+  expect(String(target)).toBe("http://127.0.0.1:39001/chat/completions");
   expect(new Headers(options?.headers).get("authorization")).toBe("Bearer local-fixture-only");
 });

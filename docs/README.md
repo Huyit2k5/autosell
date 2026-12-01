@@ -88,7 +88,6 @@ Chọn `LLM_PROVIDER` trong `.env.local` khi chạy local hoặc `.env` của Do
 
 | `LLM_PROVIDER` | Biến cần điền |
 |---|---|
-| `bedrock` | `BEDROCK_MODEL_ID`, `AWS_REGION` và `AWS_BEARER_TOKEN_BEDROCK` nếu xác thực bằng API key. Nếu để key trống, SDK dùng AWS profile hoặc IAM role. |
 | `openai` | `OPENAI_API_KEY`, `OPENAI_MODEL_ID`. |
 | `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL_ID`. |
 | `openai-compatible` | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL_ID`. |
@@ -101,23 +100,37 @@ Sau khi cấu hình, chạy `npm run ai:smoke`. Lệnh kiểm tra model gọi to
 
 Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.
 
-`npm run ai:eval` chạy 52 ca gồm tìm món, tư vấn, giỏ hàng, topping theo từng ly, calo theo cấu hình món, hội thoại nhiều lượt, giới hạn phạm vi, phân quyền, thanh toán giả lập và cách ly dữ liệu. Báo cáo ghi tỷ lệ đạt theo nhóm, công cụ gọi thành công, độ trễ, token và nguyên nhân từng ca chưa đạt.
+`npm run ai:eval` chạy 54 ca gồm tìm món, tư vấn, giỏ hàng, topping theo từng ly, calo theo cấu hình món, hội thoại nhiều lượt, giới hạn phạm vi, phân quyền, thanh toán giả lập và cách ly dữ liệu. Báo cáo ghi tỷ lệ đạt theo nhóm, công cụ gọi thành công, độ trễ, token và nguyên nhân từng ca chưa đạt.
 
-Mặc định eval dùng fixture Bedrock cục bộ và ghi `test-results/autosell-eval.md`. Đặt `TEST_AI_LIVE=1` và `LLM_PROVIDER` tương ứng với model đã cấu hình để đo qua API thật và ghi `test-results/autosell-eval-live.md`. `TEST_BEDROCK_LIVE=1` vẫn được hỗ trợ như tên cũ. Mỗi lần chạy cần một DB demo mới trong `TEST_DATABASE_URL` vì eval tạo đơn và đổi tồn kho. Khi chạy đồng thời, đặt `EVAL_PORT` khác nhau cho mỗi lần chạy.
+Mặc định eval dùng model fixture cục bộ và ghi `test-results/autosell-eval.md`. Đặt `TEST_AI_LIVE=1` và `LLM_PROVIDER` tương ứng với model đã cấu hình để đo qua API thật và ghi `test-results/autosell-eval-live.md`. Mỗi lần chạy cần một DB demo mới trong `TEST_DATABASE_URL` vì eval tạo đơn và đổi tồn kho. Khi chạy đồng thời, đặt `EVAL_PORT` khác nhau cho mỗi lần chạy.
 
 Các ca tư vấn, báo giá và từ chối thao tác còn đối chiếu phiên bản đơn trong PostgreSQL để phát hiện thay đổi ngoài yêu cầu. Báo cáo qua API thật chịu hạn mức token của ứng dụng. Khi cần chạy cả bộ trong một ngày, đặt `DAILY_TOKEN_BUDGET` đủ lớn trong phiên chạy eval trên DB demo.
 
 Dùng `EVAL_CASE_IDS` với danh sách mã ca phân cách bằng dấu phẩy để chạy nhanh một nhóm. `EVAL_RUN_NAME` thêm hậu tố vào tên báo cáo để giữ kết quả của từng lượt. Khi chạy bằng model thật, đặt `EVAL_CASE_FILE=evals/order-regressions.jsonl` để kiểm tra thêm các cách diễn đạt về đặt bằng mặc định, hỏi giá, mã hết hạn và sửa số lượng.
 
+## Chat khách và giỏ hàng
+
+Agent trên trang đặt món không tạo đơn. Nó hỏi như nhân viên quầy về size, đường, đá và topping còn thiếu, tư vấn khi cần, rồi gọi `set_cart` để điền giỏ hàng. Sau đó giao diện hiện hộp thoại **Mua tiếp** hoặc **Về giỏ hàng**. Khách kiểm tra món, nhập tên nhận đồ và bấm **Gửi đơn cho quán** ở trang giỏ hàng như khi chọn từ menu (tiền mặt tại quầy). Mỗi tin nhắn gửi kèm giỏ hiện tại nên agent sửa được giỏ thay vì ghi đè. Trang giỏ hàng chưa có ô nhập mã giảm giá.
+
+Đơn nháp chờ duyệt và thanh toán QR giờ chỉ dành cho đơn người bán soạn trong **Trợ lý**.
+
 ## Topping và tùy chọn của từng ly
 
 Chạy migration trước khi dùng code mới. Các món hiện có giữ lựa chọn đầu tiên làm mặc định. Các đơn đã lưu vẫn hiển thị theo dữ liệu lúc lập đơn. Tạo DB demo mới để lấy menu mẫu có topping. Trên DB đang dùng, chủ quán cấu hình topping, giá, giới hạn và mặc định của từng món trong **Sản phẩm**. Nhân viên mở mục **Topping** trên hàng của món để đổi trạng thái còn bán. Mỗi topping gọi thêm tính một phần trên mỗi ly của dòng.
 
-Trong chat khách, thử “Cho 2 trà sữa trân châu. Một ly M ít ngọt, một ly L không đá thêm pudding. Báo tổng trước nhé.” Tổng demo là 82.000 đồng. Sau khi gửi “Chốt đơn đó giúp mình”, backend kiểm tra lại giỏ đã báo giá trước khi tạo đơn nháp hai dòng. Pudding chỉ xuất hiện trên dòng size L ở giỏ và phiếu pha chế. Nếu giá hoặc tùy chọn đổi, khách cần xem báo giá mới. Chạy các mã `T01,T02,T03,T04,T05` để kiểm tra riêng các tình huống topping.
+Trong chat khách, thử “Cho 2 trà sữa trân châu. Một ly M ít ngọt, một ly L không đá thêm pudding. Báo tổng trước nhé.” Tổng demo là 82.000 đồng. Sau khi gửi “Chốt đơn đó giúp mình”, agent đưa đúng hai dòng đó vào giỏ hàng của khách. Pudding chỉ xuất hiện trên dòng size L. Trang giỏ hàng tính lại giá, nên khách thấy giá mới nếu phụ thu đã đổi. Chạy các mã `T01,T02,T03,T04,T05` để kiểm tra riêng các tình huống topping.
 
 ## Calo trên thực đơn
 
 Chạy migration để thêm cấu hình calo. Trong **Sản phẩm**, chủ quán nhập kcal mỗi phần theo size và mức đường, cùng kcal của từng phần topping gọi thêm. Giá trị cơ sở đã bao gồm thành phần trong công thức mặc định. Bật tùy chọn đổi đá giữ nguyên calo nếu định lượng nguyên liệu có calo thực sự giữ nguyên. Menu lọc theo cấu hình mặc định, còn hộp chọn món và giỏ cập nhật theo lựa chọn thực tế. Tổng kcal của giỏ xuất hiện khi có đủ số liệu cho mọi dòng.
+
+### Calo tự tính từ công thức
+
+Thay vì gõ kcal từng size và mức đường, chủ quán có thể khai báo **công thức**. Trong **Sản phẩm**, mục *Nguyên liệu và calo* lưu kcal mỗi 100 g hoặc 100 ml của từng nguyên liệu. Trong biểu mẫu món, mục *Công thức* liệt kê nguyên liệu và số gram mỗi phần theo từng size. Đánh dấu *Theo mức đường* cho nguyên liệu đường hoặc syrup, vì phần này nhân 1, 0,5 và 0 với mức `normal`, `less` và `none`. Topping có thể gắn một nguyên liệu và số gram để tự có kcal.
+
+Calo của món có công thức được tính lại mỗi lần đọc thực đơn (`withDerivedNutrition` trong `src/lib/nutrition.ts`), nên món mới có kcal ngay khi lưu và mọi món dùng nguyên liệu đó đổi theo khi sửa nguyên liệu. Thiếu nguyên liệu, số gram của một size hoặc mức đường lạ thì cấu hình đó không có số, không bị ước đoán. Trường nguồn (công thức hoặc demo) chỉ để người bán phân biệt dữ liệu, khách không thấy nhãn đó. Công thức không xuất hiện trên thực đơn công khai.
+
+Agent có tool `get_nutrition_breakdown` để trả lời "ly này gồm những gì": kcal từng nguyên liệu và topping. Khách chỉ thấy kcal, người bán thấy thêm số gram. Món chưa có công thức chỉ có tổng kcal. Bản demo có công thức cho Trà đào; DB demo đã tạo từ trước cần nhập công thức này qua giao diện hoặc tạo lại DB.
 
 DB demo mới có số liệu minh họa trên năm món. Hỏi Agent “Gợi ý cho mình một ly trà trái cây ít ngọt, dưới 150 kcal và 40.000đ. Nếu thêm thạch dừa thì còn trong giới hạn không?” Trà đào M ít ngọt có 115 kcal demo, thêm thạch dừa thành 145 kcal và 37.000đ. Chạy `N01,N02,N03,N04,N05` để kiểm tra các ca calo và phạm vi tư vấn.
 
