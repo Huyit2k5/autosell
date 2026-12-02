@@ -57,6 +57,8 @@ By default e2e and evals do not call a real LLM: [tests/fixtures/model-fixture.t
 
 - **Owner suggestions** (`ownerSuggestions` in `brief.ts`, `GET /api/suggestions`, `OwnerSuggestions` on `/inbox`): rules only, no model tokens. A product at most 5 cups or about 1.5 days of stock gets "restock N cups" (N covers about 5 days of its 7-day average, minimum 10, in steps of 5) with a one-tap button that posts a normal stock adjustment; products with no sales in 8 days get a "consider a promotion" note; orders pending confirmation for over 10 minutes are flagged. The tap is the owner's approval.
 
+- **Zalo order notice** (`src/server/zalo.ts`, called from the MENU order route right after `autoConfirmOrder`): when `ZALO_BOT_TOKEN` and `ZALO_CHAT_IDS` are set, a new order sends a text to each chat through the Zalo Bot API; rules only, fire-and-forget, failures are logged without the token and never block the order. A per-process set stops a retried order from messaging twice. `POST /api/webhooks/zalo` (`receiveZaloWebhook`, checked against `ZALO_WEBHOOK_SECRET` in the `X-Bot-Api-Secret-Token` header, before the origin check like the payment webhook) answers a private message with its chat id (3 replies per chat per 10 minutes) so the owner can fill `ZALO_CHAT_IDS`; `npm run zalo:webhook -- <https origin>` registers it (a bot has one webhook, so this replaces any other), and `npm run zalo:chat-id` does the same lookup by `getUpdates` when no webhook is set.
+
 ### Payments
 
 `src/server/payment/` has a `PaymentAdapter` with only a mock implementation. `PAYMENT_MODE=off|mock`; webhooks at `POST /api/webhooks/payment` are HMAC-signed with `PAYMENT_WEBHOOK_SECRET`. Real money is cash collected at the counter.

@@ -11,6 +11,8 @@
     "test:integration": "vitest run tests/integration --no-file-parallelism",
     "test:e2e": "playwright test",
     "ai:smoke": "tsx scripts/ai-smoke.ts",
+    "zalo:chat-id": "tsx scripts/zalo-chat-id.ts",
+    "zalo:webhook": "tsx scripts/zalo-set-webhook.ts",
     "ai:eval": "tsx evals/run_evals.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
