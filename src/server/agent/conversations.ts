@@ -84,16 +84,22 @@ export async function focusSellerOrder(actor: ChatActor, conversationId: string,
 export async function getChatState(actor?: ChatActor, id?: string): Promise<ChatState> {
   const none = { conversationId: null, messages: [], order: null, sessions: [] };
   if (!actor) return none;
-  const sessions = await db.select({ id: conversations.id, title: conversations.title, updatedAt: conversations.updatedAt }).from(conversations)
-    .where(and(scope(actor), sql`${conversations.title} is not null`)).orderBy(desc(conversations.updatedAt)).limit(20);
+  // Conversations from before sessions existed have no title yet, so fall back to their first message.
+  // Drizzle drops the table prefix in a single-table select, so the outer id is spelled out for the subqueries.
+  const outerId = sql.raw('"conversations"."id"');
+  const title = sql<string>`coalesce("conversations"."title", (select left(m.content, 48) from ${messages} m where m.conversation_id = ${outerId}
+    and m.role = 'USER' order by m.created_at, m.id limit 1), 'Phiên chat')`;
+  const sessions = await db.select({ id: conversations.id, title, updatedAt: conversations.updatedAt }).from(conversations)
+    .where(and(scope(actor), sql`exists (select 1 from ${messages} m where m.conversation_id = ${outerId})`))
+    .orderBy(desc(conversations.updatedAt), desc(conversations.createdAt)).limit(20);
   const conversation = await findConversation(actor, false, { id });
-  if (!conversation) return { ...none, sessions: sessions.map(row => ({ ...row, title: row.title!, updatedAt: row.updatedAt.toISOString() })) };
-  const [messages, order, actions] = await Promise.all([
+  if (!conversation) return { ...none, sessions: sessions.map(row => ({ ...row, title: row.title, updatedAt: row.updatedAt.toISOString() })) };
+  const [recent, order, actions] = await Promise.all([
     conversationMessages(conversation.id, 60), latestChatOrder(actor, conversation.id),
     actor.kind === "SELLER" ? conversationActions(actor, conversation.id) : undefined,
   ]);
-  return { conversationId: conversation.id, messages, order, actions,
-    sessions: sessions.map(row => ({ ...row, title: row.title!, updatedAt: row.updatedAt.toISOString() })) };
+  return { conversationId: conversation.id, messages: recent, order, actions,
+    sessions: sessions.map(row => ({ ...row, title: row.title, updatedAt: row.updatedAt.toISOString() })) };
 }
 
 export async function startRun(actor: ChatActor, conversationId: string, requestId: string, model: string, message: string, dailyBudget: number) {

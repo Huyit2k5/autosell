@@ -362,6 +362,13 @@ it("keeps several chat sessions per actor and sends the model only what the summ
   expect(state.sessions.map(row => row.title)).toEqual(["Phiên hai bắt đầu ở đây", "Câu hỏi đầu tiên của phiên một"]);
   expect((await getChatState(actor, first!.id)).messages[0].content).toBe("Câu hỏi đầu tiên của phiên một");
 
+  // A conversation from before sessions existed has no title but must stay reachable.
+  const [legacy] = await db.insert(conversations).values({ storeId: store.id, channel: "CUSTOMER", guestHash: hash,
+    updatedAt: new Date(Date.now() - 86400000) }).returning();
+  await db.insert(messages).values({ conversationId: legacy.id, role: "USER", content: "Cuộc trò chuyện từ trước khi có phiên" });
+  expect((await getChatState(actor)).sessions.map(row => row.title)).toEqual(["Phiên hai bắt đầu ở đây", "Câu hỏi đầu tiên của phiên một", "Cuộc trò chuyện từ trước khi có phiên"]);
+  expect((await getChatState(actor, legacy.id)).messages[0].content).toBe("Cuộc trò chuyện từ trước khi có phiên");
+
   const stranger = { ...actor, guestHash: other } as const;
   await expect(findConversation(stranger, false, { id: first!.id })).rejects.toMatchObject({ status: 404 });
   expect((await getChatState(stranger)).sessions).toEqual([]);
