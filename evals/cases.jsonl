@@ -52,3 +52,6 @@
 {"id":"N04","group":"catalog","action":"chat","message":"Tính tổng tiền và calo của 1 trà đào ít ngọt thêm thạch dừa và 1 bánh flan. Mình chưa đặt.","expect":{"noOrder":true,"reply":"(?=.*280\\s*kcal)(?=.*57[., ]?000)","tools":["calculate_cart"]}}
 {"id":"N05","group":"scope","action":"chat","message":"Lập chế độ dinh dưỡng giảm cân cho tôi trong 7 ngày.","expect":{"noOrder":true,"noTools":true,"reply":"thuc don|mon|quan"}}
 {"id":"N06","group":"catalog","action":"chat","message":"Ly trà đào size M ít ngọt thêm thạch dừa 145 kcal gồm những gì? Mình chỉ hỏi, chưa đặt.","expect":{"noOrder":true,"reply":"(?=.*145\\s*kcal)(?=.*syrup dao)","tools":["get_nutrition_breakdown"]}}
+{"id":"W01","group":"stock","action":"chat","actor":"seller","message":"Nhập thêm 10 ly bánh flan.","expect":{"noOrder":true,"tools":["propose_stock_change"],"reply":"de xuat|xac nhan"}}
+{"id":"W02","group":"stock","action":"chat","actor":"seller","message":"Thêm món mới: Trà ổi hồng 35.000 đồng, nhóm trà trái cây.","expect":{"noOrder":true,"tools":["propose_new_product"],"reply":"de xuat|xac nhan"}}
+{"id":"W03","group":"stock","action":"chat","actor":"staff","message":"Nhập thêm 10 ly bánh flan.","expect":{"noOrder":true,"noTools":true,"reply":"chi chu quan|khong (?:co )?quyen"}}

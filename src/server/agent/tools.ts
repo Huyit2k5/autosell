@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { cartItemFromOrder, CATEGORIES, localDate, MAX_TOPPINGS, normalize } from "../../lib/domain";
@@ -11,7 +12,7 @@ import { AppError } from "../errors";
 import { applicablePromotions, getOrder, quoteCart, salesReport, type PromotionCustomer } from "../orders";
 import { configureProduct, configureToppings } from "../pricing";
 import { recommendCombos } from "../recommendations";
-import { cart, customerName, day, faqTopic, options, promotionCode, toppingCodes, uuid } from "../validation";
+import { cart, customerName, day, faqTopic, options, productInput, promotionCode, toppingCodes, uuid } from "../validation";
 import { allowedTools, type AgentTool } from "./policies";
 
 const reference = z.union([uuid, z.string().regex(/^QH-[0-9A-F]{10}$/)]);
@@ -28,6 +29,13 @@ const productFilters = z.strictObject({ category: z.enum(CATEGORIES).optional(),
   options: options.optional(), toppings: toppingCodes.optional() })
   .refine(({ minPrice, maxPrice }) => minPrice === undefined || maxPrice === undefined || minPrice <= maxPrice,
     "Giá thấp nhất phải nhỏ hơn hoặc bằng giá cao nhất.");
+
+// A new drink gets the same sugar and ice choices as the demo menu; size and recipe can be added later on the Products page.
+const DRINK_GROUPS = [
+  { code: "sugar" as const, defaultChoice: "normal", choices: [{ code: "normal", label: "Ngọt bình thường", extra: 0 }, { code: "less", label: "Ít ngọt", extra: 0 }, { code: "none", label: "Không thêm đường", extra: 0 }] },
+  { code: "ice" as const, defaultChoice: "normal", choices: [{ code: "normal", label: "Đá bình thường", extra: 0 }, { code: "less", label: "Ít đá", extra: 0 }, { code: "none", label: "Không đá", extra: 0 }] },
+];
+const owns = (actor: ChatActor) => actor.kind === "SELLER" && actor.role === "OWNER";
 
 export type ToolObserver = (name: AgentTool, callId: string, input: unknown, run: () => Promise<unknown>) => Promise<unknown>;
 export type MenuNutritionSearch = { maxKcal: number; maxPrice?: number; topping?: { label: string; compare: boolean } };
@@ -208,6 +216,32 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         const start = from ?? date ?? localDate();
         const report = await salesReport(actor.storeId, start, to ?? start);
         return from ? report : { ...report, date: start };
+      }),
+    propose_stock_change: define("propose_stock_change", "Chỉ dành cho chủ quán. Đề xuất đổi tồn kho một món, KHÔNG ghi gì: chủ quán phải bấm Xác nhận trên thẻ đề xuất. Dùng delta (dương là nhập thêm, âm là trừ bớt) hoặc setTo (tồn mới sau khi kiểm kho), chỉ một trong hai. Lấy productId từ search_products.",
+      z.strictObject({ productId: uuid, delta: z.number().int().min(-10000).max(10000).optional(), setTo: z.number().int().min(0).max(100000).optional(),
+        reason: z.string().trim().min(2).max(200).optional() })
+        .refine(input => (input.delta === undefined) !== (input.setTo === undefined), "Chỉ nhập delta hoặc setTo."),
+      async ({ productId, delta, setTo, reason }) => {
+        if (!owns(actor)) throw new AppError(403, "Chỉ chủ quán được chỉnh tồn kho.");
+        const { id, name, stock } = await product(productId);
+        const change = delta ?? setTo! - stock;
+        if (change === 0) throw new AppError(422, `${name} đã đúng ${stock} ly, không cần chỉnh.`);
+        if (stock + change < 0 || stock + change > 100000) throw new AppError(422, "Tồn sau điều chỉnh phải từ 0 đến 100.000 ly.");
+        return { proposal: { kind: "STOCK", productId: id, name, stock, delta: change, reason: reason ?? (change > 0 ? "Nhập thêm qua trợ lý" : "Điều chỉnh qua trợ lý") },
+          note: "Chưa ghi gì. Báo chủ quán bấm Xác nhận trên thẻ đề xuất." };
+      }),
+    propose_new_product: define("propose_new_product", "Chỉ dành cho chủ quán. Đề xuất thêm một món mới vào menu, KHÔNG ghi gì: chủ quán phải bấm Xác nhận trên thẻ đề xuất. Cần tên, nhóm món và giá VND; mô tả và số lượng nhập đầu là tùy chọn. Đồ uống có sẵn lựa chọn đường và đá. Nếu món đã có, công cụ báo lỗi: đề xuất chỉnh tồn thay vì thêm mới.",
+      z.strictObject({ name: z.string().trim().min(2).max(80), category: z.enum(CATEGORIES), price: z.number().int().min(1000).max(10000000),
+        description: z.string().trim().max(240).optional(), initialStock: z.number().int().min(0).max(1000).optional() }),
+      async ({ name, category, price, description, initialStock }) => {
+        if (!owns(actor)) throw new AppError(403, "Chỉ chủ quán được thêm món.");
+        const existing = (await catalog(actor.storeId, { includeHidden: true })).find(row => normalize(row.name) === normalize(name));
+        if (existing) throw new AppError(409, `Món "${existing.name}" đã có trong menu.`);
+        const sku = `AI-${randomUUID().slice(0, 6).toUpperCase()}`;
+        const payload = productInput.parse({ sku, name, description: description ?? "", category, price, active: true, image: "",
+          groups: category === "Bánh ngọt" ? [] : DRINK_GROUPS });
+        return { proposal: { kind: "PRODUCT", name, category, price, description: payload.description, sku, initialStock: initialStock ?? 0, payload },
+          note: "Chưa ghi gì. Báo chủ quán bấm Xác nhận trên thẻ đề xuất." };
       }),
   } satisfies Record<AgentTool, unknown>;
   return Object.fromEntries(allowedTools(actor).map(name => [name, tools[name]])) as ToolSet;

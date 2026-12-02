@@ -175,7 +175,7 @@
           <div class="node"><strong>Nghiệp vụ bán hàng</strong><span>Menu, đơn, tồn kho, khuyến mãi, báo cáo và thanh toán mô phỏng.</span></div>
           <div class="node"><strong>Agent Runner</strong><span>Quản lý hội thoại, cấp công cụ theo vai trò và chuyển kết quả về giao diện.</span></div>
           <span class="exchange" aria-hidden="true">⇄</span>
-          <div class="node honey"><strong>Amazon Bedrock</strong><span>Mô hình hiểu tin nhắn, đề xuất gọi công cụ và soạn câu trả lời.</span></div>
+          <div class="node honey"><strong>Mô hình ngôn ngữ</strong><span>DeepSeek hoặc API tương thích OpenAI, hai tầng model mạnh và nhanh. Hiểu tin nhắn, đề xuất gọi công cụ và soạn câu trả lời.</span></div>
         </div>
         <div class="connector" aria-hidden="true"><span>Backend đọc và ghi</span></div>
         <div class="node database"><strong>PostgreSQL · Drizzle ORM</strong><span>Lưu đơn, tồn kho, thanh toán, tài khoản, hội thoại và nhật ký công cụ.</span></div>
@@ -232,35 +232,40 @@
     <section id="agent" aria-labelledby="agent-title">
       <div class="intro">
         <h2 id="agent-title">Agent xử lý một tin nhắn</h2>
-        <p>Bedrock chọn công cụ và viết câu trả lời. Backend xác thực dữ liệu, quyền truy cập và kết quả của công cụ.</p>
+        <p>Mô hình chọn công cụ và viết câu trả lời. Backend xác thực dữ liệu, quyền truy cập và kết quả của công cụ.</p>
       </div>
       <div class="pipeline" role="group" aria-label="Sơ đồ xử lý tin nhắn">
         <div class="node mint"><strong>API chat</strong><span>Xác định phiên, cửa hàng, vai trò và hạn mức.</span></div>
         <span class="exchange" aria-hidden="true">→</span>
         <div class="node"><strong>Agent Runner</strong><span>Nạp lịch sử và prompt theo vai trò. Mở lượt chạy và cấp công cụ phù hợp.</span></div>
         <span class="exchange" aria-hidden="true">⇄</span>
-        <div class="node honey"><strong>Bedrock và công cụ</strong><span>Model yêu cầu gọi tool. Backend kiểm tra tham số bằng Zod và thực thi nghiệp vụ.</span></div>
+        <div class="node honey"><strong>Mô hình và công cụ</strong><span>Model yêu cầu gọi tool. Backend kiểm tra tham số bằng Zod và thực thi nghiệp vụ.</span></div>
         <span class="exchange" aria-hidden="true">→</span>
         <div class="node mint"><strong>Phản hồi trực tiếp</strong><span>Giao diện nhận văn bản, tiến độ hoặc dữ liệu đơn qua luồng NDJSON.</span></div>
       </div>
       <div class="panel role-box">
         <h3 id="role-title">Công cụ theo vai trò</h3>
         <div class="role-options" role="group" aria-labelledby="role-title">
-          <button type="button" data-role="0" data-message="Khách có thể tra thông tin công khai và thao tác trên đơn nháp của phiên mình." aria-pressed="false">Khách · 10 tool</button>
-          <button type="button" data-role="1" data-message="Nhân viên có thêm quyền tra hồ sơ và lịch sử mua trong cửa hàng." aria-pressed="false">Nhân viên · 11 tool</button>
-          <button type="button" data-role="2" data-message="Chủ quán có thêm công cụ xem doanh thu của cửa hàng theo ngày hoặc khoảng ngày." aria-pressed="false">Chủ quán · 12 tool</button>
+          <button type="button" data-role="0" data-message="Khách tra thông tin công khai và điền giỏ hàng của mình. Khách đã đăng nhập còn được Agent nhớ sở thích và xem lại 10 đơn gần nhất. Agent không tự chốt đơn: khách đặt ở trang giỏ hàng." aria-pressed="false">Khách · 12 tool</button>
+          <button type="button" data-role="1" data-message="Nhân viên tạo hoặc sửa đơn nháp và tra hồ sơ khách trong cửa hàng. Đơn nháp chỉ thành đơn thật khi người bán duyệt." aria-pressed="false">Nhân viên · 12 tool</button>
+          <button type="button" data-role="2" data-message="Chủ quán có thêm công cụ xem doanh thu và hai công cụ đề xuất chỉnh tồn kho, thêm món mới. Hai công cụ đề xuất chỉ tạo thẻ, chủ quán bấm Xác nhận thì mới ghi." aria-pressed="false">Chủ quán · 15 tool</button>
         </div>
         <p class="muted role-description" id="role-description" aria-live="polite">Chọn vai trò để xem các nhóm công cụ được cấp.</p>
         <div class="tool-grid">
-          <div class="node" data-min-role="0"><strong>Menu và thông tin quán</strong><code>search_products</code><code>get_product_options</code><code>get_product_stock</code><code>get_store_faq</code></div>
-          <div class="node" data-min-role="0"><strong>Giỏ hàng và ưu đãi</strong><code>get_applicable_promotions</code><code>calculate_cart</code><code>recommend_combos</code></div>
-          <div class="node" data-min-role="0"><strong>Đơn hàng</strong><code>get_order</code><code>create_draft_order</code><code>update_draft_order</code></div>
-          <div class="node" data-min-role="1"><strong>Hồ sơ và lần mua gần đây</strong><code>get_customer</code></div>
+          <div class="node" data-min-role="0"><strong>Menu, dinh dưỡng và thông tin quán</strong><code>search_products</code><code>get_product_options</code><code>get_product_stock</code><code>get_nutrition_breakdown</code><code>get_store_faq</code></div>
+          <div class="node" data-min-role="0"><strong>Tính giá và ưu đãi</strong><code>get_applicable_promotions</code><code>calculate_cart</code><code>recommend_combos</code></div>
+          <div class="node" data-min-role="0"><strong>Tra đơn</strong><code>get_order</code></div>
+          <div class="node" data-min-role="0" data-max-role="0"><strong>Giỏ hàng của khách</strong><code>set_cart</code></div>
+          <div class="node" data-min-role="0" data-max-role="0"><strong>Trí nhớ về khách (cần đăng nhập)</strong><code>remember_preference</code><code>list_my_orders</code></div>
+          <div class="node" data-min-role="1"><strong>Đơn nháp và hồ sơ khách</strong><code>create_draft_order</code><code>update_draft_order</code><code>get_customer</code></div>
           <div class="node" data-min-role="2"><strong>Doanh thu</strong><code>get_sales_summary</code></div>
+          <div class="node" data-min-role="2"><strong>Đề xuất của chủ quán (cần bấm Xác nhận)</strong><code>propose_stock_change</code><code>propose_new_product</code></div>
         </div>
       </div>
       <div class="banner"><strong>Quyền duyệt và ghi nhận thanh toán.</strong> Người bán duyệt bằng API riêng. Webhook hợp lệ ghi nhận kết quả QR. Prompt hướng Agent chuyển hướng câu ngoài lề, còn danh sách công cụ do backend kiểm soát.</div>
-      <p class="sources"><a href="../src/server/agent/runner.ts">Lượt chạy Agent</a><a href="../src/server/agent/policies.ts">Danh sách quyền</a><a href="../src/server/agent/tools.ts">Định nghĩa công cụ</a></p>
+      <div class="banner"><strong>Chọn model theo từng lượt để giảm chi phí.</strong> Trước khi gọi model, bộ định tuyến bằng luật quyết định lượt này dùng model mạnh hay model nhanh. Người bán, câu hỏi dinh dưỡng, tin nhắn dài hoặc tin có từ khóa thao tác (đặt, thêm, bớt, đổi, hủy, chốt, giỏ hàng, mã giảm giá, "như thường lệ") luôn dùng model mạnh. Các câu hỏi còn lại về menu, giờ mở cửa hay size dùng model nhanh. Luật không tốn token và không gọi thêm model nào. Nhầm sang model mạnh chỉ tốn thêm tiền, còn nhầm sang model nhanh làm câu trả lời kém đi, nên luật nghiêng về model mạnh. Bản tin đầu ngày luôn dùng model nhanh. Chưa đặt <code>OPENAI_COMPATIBLE_FAST_MODEL_ID</code> thì cả hai nhóm dùng chung một model.</div>
+      <div class="banner"><strong>Nhiều phiên chat và tự tóm tắt.</strong> Mỗi khách và mỗi người bán có thể mở phiên mới hoặc quay lại phiên cũ bằng nút đồng hồ ở khung chat. Khi một phiên dài (từ 14 tin chưa tóm tắt), model nhanh gộp phần cũ thành vài gạch đầu dòng và chỉ giữ nguyên 6 tin gần nhất, nên mỗi lượt gửi ít chữ hơn. Lượt tóm tắt chạy sau khi đã trả lời nên không làm chậm câu trả lời, và được tính vào hạn mức token trong ngày.</div>
+      <p class="sources"><a href="../src/server/agent/router.ts">Bộ định tuyến model</a><a href="../src/server/agent/model.ts">Chọn nhà cung cấp</a><a href="../src/server/agent/runner.ts">Lượt chạy Agent</a><a href="../src/server/agent/policies.ts">Danh sách quyền</a><a href="../src/server/agent/tools.ts">Định nghĩa công cụ</a></p>
     </section>
 
     <section id="data" aria-labelledby="data-title">
@@ -344,7 +349,8 @@
         button.setAttribute("aria-pressed", String(button === selected));
       }
       for (const group of toolGroups) {
-        group.hidden = Number(group.dataset.minRole) > Number(selected.dataset.role);
+        const role = Number(selected.dataset.role);
+        group.hidden = Number(group.dataset.minRole) > role || role > Number(group.dataset.maxRole ?? 2);
       }
       description.textContent = selected.dataset.message;
     }

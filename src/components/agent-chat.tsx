@@ -1,18 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { Bot, MessageCircle, Mic, Send, Square } from "lucide-react";
+import { Bot, History, MessageCircle, Mic, Plus, Send, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct, type ChatState } from "@/lib/chat";
+import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct, type ChatProposal, type ChatState } from "@/lib/chat";
 import { api, errorMessage } from "@/lib/client";
 import { money, type Order } from "@/lib/domain";
 import { nutritionLabel } from "@/lib/nutrition";
 import { Lines, Status } from "./common";
 import { currentCart, saveLastOrder, setCart, useCart } from "./cart-store";
 
-const blank: ChatState = { conversationId: null, messages: [], order: null };
+const blank: ChatState = { conversationId: null, messages: [], order: null, sessions: [] };
 const actionStatus: Record<ChatAction["status"], string> = {
   RUNNING: "Đang thực hiện", OK: "Đã xử lý", REJECTED: "Đã từ chối", ERROR: "Có lỗi",
 };
@@ -128,6 +128,41 @@ function CartUpdated({ onClose }: { onClose: () => void }) {
   </section>;
 }
 
+// The assistant never writes by itself: the owner's tap here sends the same request as the Products page.
+function ProposalCard({ proposal }: { proposal: ChatProposal }) {
+  const [status, setStatus] = useState<"idle" | "busy" | "done" | "skipped">("idle");
+  const [problem, setProblem] = useState("");
+  const keys = useRef({ stock: crypto.randomUUID() });
+  const created = useRef<string | undefined>(undefined);
+  async function confirm() {
+    setStatus("busy");
+    setProblem("");
+    try {
+      if (proposal.kind === "STOCK") {
+        await api(`/api/products/${proposal.productId}/stock-adjustments`, "POST", { delta: proposal.delta, reason: proposal.reason, requestKey: keys.current.stock });
+      } else {
+        created.current ??= (await api<{ id: string }>("/api/products", "POST", proposal.payload)).id;
+        if (proposal.initialStock > 0) {
+          await api(`/api/products/${created.current}/stock-adjustments`, "POST", { delta: proposal.initialStock, reason: "Tồn đầu khi thêm món", requestKey: keys.current.stock });
+        }
+      }
+      setStatus("done");
+    } catch (error) { setProblem(errorMessage(error)); setStatus("idle"); }
+  }
+  return <section className="chat-proposal" aria-label="Đề xuất của trợ lý">
+    {proposal.kind === "STOCK"
+      ? <p><strong>{proposal.name}</strong>: tồn {proposal.stock} → {proposal.stock + proposal.delta} ly ({proposal.delta > 0 ? "+" : ""}{proposal.delta}). {proposal.reason}</p>
+      : <p><strong>Thêm món {proposal.name}</strong> · {proposal.category} · {money(proposal.price)}{proposal.initialStock > 0 && ` · nhập đầu ${proposal.initialStock} ly`}{proposal.description && <><br />{proposal.description}</>}</p>}
+    {problem && <p className="alert" role="alert">{problem}</p>}
+    {status === "done" ? <p role="status">{proposal.kind === "STOCK" ? "Đã cập nhật tồn kho." : "Đã thêm món vào menu."}</p>
+      : status === "skipped" ? <p>Đã bỏ qua đề xuất này.</p>
+      : <div className="chat-order-links">
+        <button type="button" className="button" disabled={status === "busy"} onClick={() => { void confirm(); }}>{status === "busy" ? "Đang lưu…" : "Xác nhận"}</button>
+        <button type="button" className="button secondary" disabled={status === "busy"} onClick={() => setStatus("skipped")}>Bỏ qua</button>
+      </div>}
+  </section>;
+}
+
 export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: string; sellerRole?: "STAFF" | "OWNER"; visible?: boolean }) {
   const seller = sellerRole !== undefined;
   const owner = sellerRole === "OWNER";
@@ -142,6 +177,10 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
   const [ready, setReady] = useState(false);
   const [request, setRequest] = useState<"message" | "order" | null>(null);
   const [cartDialog, setCartDialog] = useState(false);
+  const [proposals, setProposals] = useState<ChatProposal[]>([]);
+  // Set by "Phiên mới": the next message opens a new session instead of continuing this one.
+  const fresh = useRef(false);
+  const [showSessions, setShowSessions] = useState(false);
   const active = useRef<AbortController | null>(null);
   const requestVersion = useRef(0);
   const history = useRef<HTMLDivElement>(null);
@@ -156,6 +195,8 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     return () => { controller.abort(); active.current?.abort(); };
   }, [endpoint]);
 
+  const sessionId = state.conversationId;
+  const stateUrl = (id: string | null) => id ? `${endpoint}?c=${id}` : endpoint;
   const orderId = state.order?.id;
   const orderStatus = state.order?.status;
   useEffect(() => {
@@ -167,7 +208,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
       checking = true;
       const version = requestVersion.current;
       try {
-        const value = await api<ChatState>(endpoint, "GET", undefined, controller.signal);
+        const value = await api<ChatState>(stateUrl(sessionId), "GET", undefined, controller.signal);
         if (!controller.signal.aborted && version === requestVersion.current) setState(value);
       } catch { /* Keep the visible state until the next poll. */ }
       finally { checking = false; }
@@ -176,7 +217,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     const timer = window.setInterval(refresh, 3500);
     document.addEventListener("visibilitychange", refresh);
     return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [endpoint, orderId, orderStatus, seller, visible]);
+  }, [endpoint, orderId, orderStatus, seller, visible, sessionId]);
 
   useEffect(() => {
     const element = history.current;
@@ -197,7 +238,9 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     setProgress("");
     setProblem("");
     setProducts([]);
+    setProposals([]);
     setCartDialog(false);
+    const startsNew = fresh.current;
     setState(value => ({ ...value, messages: [...value.messages, { id, role: "USER", content: message }] }));
     let accepted = false;
     let shownOrder: Order | undefined;
@@ -205,8 +248,10 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     try {
       const cart = seller ? [] : currentCart();
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, ...(cart.length ? { cart } : {}) }), signal: controller.signal });
+        body: JSON.stringify({ message, ...(cart.length ? { cart } : {}),
+          ...(startsNew ? { newSession: true } : state.conversationId ? { conversationId: state.conversationId } : {}) }), signal: controller.signal });
       accepted = response.ok;
+      if (accepted) fresh.current = false;
       await readStream(response, update => {
         switch (update.type) {
           case "text": setReply(text => text + update.text); break;
@@ -219,6 +264,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
             if (!seller && update.order.status !== "CUSTOMER_DRAFT") saveLastOrder(update.order.id);
             break;
           case "cart": setCart(update.items); cartChanged = true; break;
+          case "proposal": setProposals(value => [...value, update.proposal]); break;
           case "error": setProblem(update.message); break;
         }
       });
@@ -266,14 +312,44 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
     }
   }
 
+  function newSession() {
+    if (active.current) return;
+    fresh.current = true;
+    requestVersion.current += 1;
+    setState(value => ({ ...blank, sessions: value.sessions }));
+    setReply(""); setProducts([]); setProposals([]); setActions([]); setProblem(""); setCartDialog(false); setDraft("");
+  }
+  async function openSession(id: string) {
+    if (active.current || !id || id === state.conversationId) return;
+    requestVersion.current += 1;
+    setProblem("");
+    try {
+      const value = await api<ChatState>(`${endpoint}?c=${id}`, "GET");
+      fresh.current = false;
+      setState(value); setActions(value.actions ?? []); setReply(""); setProducts([]); setProposals([]); setCartDialog(false);
+    } catch (error) { setProblem(errorMessage(error)); }
+  }
+
   const visibleReply = reply.trim();
   return <div className={seller ? "assistant-workspace" : undefined}>
     <section className="panel chat-panel" aria-labelledby={seller ? "assistant-chat-title" : "shop-chat-title"}>
       <div className="chat-heading"><span className="brand-mark"><Bot size={20} /></span><div>
         <h2 id={seller ? "assistant-chat-title" : "shop-chat-title"}>{seller ? "Chat vận hành" : "Hỏi và đặt món"}</h2>
-        <p>{seller ? owner ? "Tra món, sửa đơn nháp và xem doanh thu." : "Tra món, kiểm tra tồn kho và sửa đơn nháp."
+        <p>{seller ? owner ? "Tra món, sửa đơn nháp, xem doanh thu, chỉnh tồn kho và thêm món mới." : "Tra món, kiểm tra tồn kho và sửa đơn nháp."
           : "Nhắn món bạn muốn. Trợ lý thêm vào giỏ để bạn kiểm tra rồi tự gửi đơn."}</p>
       </div></div>
+      <div className="chat-sessions">
+        <button type="button" className="icon-button" aria-label="Phiên mới" title="Phiên mới" onClick={() => { newSession(); setShowSessions(false); }}
+          disabled={!ready || request !== null || (!state.messages.length && !state.conversationId)}><Plus size={17} aria-hidden="true" /></button>
+        <button type="button" className="icon-button" aria-label="Chọn phiên cũ" title="Phiên cũ" aria-expanded={showSessions}
+          disabled={!ready || request !== null || !state.sessions.length} onClick={() => setShowSessions(value => !value)}><History size={17} aria-hidden="true" /></button>
+        {showSessions && <ul className="chat-session-list" aria-label="Các phiên chat gần đây">
+          {state.sessions.map(item => <li key={item.id}>
+            <button type="button" aria-current={item.id === state.conversationId} onClick={() => { void openSession(item.id); setShowSessions(false); }}>
+              <span>{item.title}</span><small>{new Date(item.updatedAt).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</small>
+            </button></li>)}
+        </ul>}
+      </div>
       <div ref={history} className="chat-history" role="log" aria-label="Hội thoại">
         {!state.messages.length && ready && <p className="chat-empty"><MessageCircle size={18} />{seller ? "Bạn muốn kiểm tra đơn nào?" : "Bạn muốn uống gì hôm nay?"}</p>}
         {state.messages.map(item => item.role === "ASSISTANT" ? <Reply key={item.id} text={item.content.trim()} />
@@ -283,6 +359,7 @@ export function AgentChat({ endpoint, sellerRole, visible = true }: { endpoint: 
           <span>{item.name}{item.estimate && <small className="nutrition-note">{nutritionLabel(item.estimate)}</small>}</span>
           <strong>{item.available ? money(item.price) : "Hết hàng"}</strong>
         </li>)}</ul>}
+        {proposals.map((item, index) => <ProposalCard key={`${state.conversationId}-${index}`} proposal={item} />)}
         {state.order && <ChatOrder order={state.order} shop={!seller} busy={!ready || request !== null}
           submitting={request === "order"} onSubmit={() => { void submitOrder(); }} />}
         {cartDialog && <CartUpdated onClose={() => setCartDialog(false)} />}
