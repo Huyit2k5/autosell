@@ -11,6 +11,17 @@ async function resetLoginLimits() {
   await pool.end();
 }
 
+// Leaves the flan nearly out so the owner's suggestion list has something to offer; returns the stock to put back.
+async function flanStock(stock?: number) {
+  if (!process.env.TEST_DATABASE_URL) return null;
+  const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const where = "product_id = (select id from products where sku = 'BK02')";
+  const { rows } = await pool.query(`select stock from inventory where ${where}`);
+  if (stock !== undefined) await pool.query(`update inventory set stock = $1 where ${where}`, [stock]);
+  await pool.end();
+  return rows[0].stock as number;
+}
+
 async function orderMilkTea(page: Page) {
   await page.goto("/shop/quan-ha");
   await page.getByRole("button", { name: "Chọn Trà sữa trân châu", exact: true }).click();
@@ -24,6 +35,7 @@ async function orderMilkTea(page: Page) {
 test("chủ quán bật tự xác nhận, thấy bản tin đầu ngày; khách quen được xác nhận ngay và đặt lại một chạm", async ({ browser }, info) => {
   const baseURL = info.project.use.baseURL!;
   await resetLoginLimits();
+  const flan = await flanStock(2);
   const counter = await browser.newContext({ baseURL });
   const shopper = await browser.newContext({ baseURL });
   try {
@@ -34,6 +46,13 @@ test("chủ quán bật tự xác nhận, thấy bản tin đầu ngày; khách 
     await seller.getByRole("button", { name: "Đăng nhập" }).click();
     await expect(seller.getByRole("heading", { name: "Hộp đơn" })).toBeVisible();
     await expect(seller.getByRole("region", { name: "Bản tin hôm nay" })).toContainText("Bản tin thử nghiệm từ trợ lý");
+    const suggestions = seller.getByRole("region", { name: "Gợi ý cho chủ quán" });
+    if (flan !== null) {
+      const item = suggestions.getByRole("listitem").filter({ hasText: "Bánh flan" });
+      await expect(item).toContainText("Nên nhập thêm Bánh flan");
+      await item.getByRole("button", { name: "Nhập thêm 10 ly" }).click();
+      await expect(item).toHaveCount(0);
+    } else await expect(suggestions).toBeVisible();
 
     await seller.goto("/settings/store");
     await seller.getByLabel(/Tự xác nhận đơn nhỏ/).fill("100000");
@@ -81,5 +100,5 @@ test("chủ quán bật tự xác nhận, thấy bản tin đầu ngày; khách 
       await seller.getByRole("button", { name: "Lưu cài đặt" }).click();
       await expect(seller.getByText("Đã lưu thông tin cửa hàng.")).toBeVisible();
     }
-  } finally { await Promise.all([counter.close(), shopper.close(), resetLoginLimits()]); }
+  } finally { await Promise.all([counter.close(), shopper.close(), resetLoginLimits(), flan === null ? null : flanStock(flan)]); }
 });

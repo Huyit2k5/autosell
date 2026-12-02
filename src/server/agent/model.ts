@@ -18,7 +18,10 @@ function compatibleBaseURL() {
   return url.href.replace(/\/+$/, "");
 }
 
-export function agentModel() {
+// "fast" is the cheaper model for plain questions; without OPENAI_COMPATIBLE_FAST_MODEL_ID, or on another provider, both tiers use the one configured model.
+export type ModelTier = "strong" | "fast";
+
+export function agentModel(tier: ModelTier = "strong") {
   const provider = process.env.LLM_PROVIDER?.trim().toLowerCase() || "openai-compatible";
   const fixturePort = Number(process.env.AUTOSELL_MODEL_FIXTURE_PORT);
   const origin = URL.parse(process.env.APP_ORIGIN || "");
@@ -33,9 +36,15 @@ export function agentModel() {
       return createOpenAI({ apiKey: requiredSetting("OPENAI_API_KEY") }).chat(requiredSetting("OPENAI_MODEL_ID"));
     case "gemini":
       return createGoogleGenerativeAI({ apiKey: requiredSetting("GEMINI_API_KEY") })(requiredSetting("GEMINI_MODEL_ID"));
-    case "openai-compatible":
-      return createOpenAICompatible({ name: "openai-compatible", baseURL: compatibleBaseURL(),
-        apiKey: requiredSetting("OPENAI_COMPATIBLE_API_KEY"), includeUsage: true })(requiredSetting("OPENAI_COMPATIBLE_MODEL_ID"));
+    case "openai-compatible": {
+      const baseURL = compatibleBaseURL();
+      // DeepSeek's own API thinks by default and then insists on reasoning_content coming back on every tool turn, which the SDK does not send.
+      const deepseek = new URL(baseURL).hostname === "api.deepseek.com";
+      const fast = tier === "fast" ? process.env.OPENAI_COMPATIBLE_FAST_MODEL_ID?.trim() : undefined;
+      return createOpenAICompatible({ name: "openai-compatible", baseURL, apiKey: requiredSetting("OPENAI_COMPATIBLE_API_KEY"), includeUsage: true,
+        ...(deepseek ? { transformRequestBody: body => ({ ...body, thinking: { type: "disabled" } }) } : {}),
+      })(fast || requiredSetting("OPENAI_COMPATIBLE_MODEL_ID"));
+    }
     default:
       throw new AppError(503, "LLM_PROVIDER phải là openai, gemini hoặc openai-compatible.");
   }

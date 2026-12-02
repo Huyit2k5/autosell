@@ -8,7 +8,7 @@ import { openChat } from "@/server/agent/runner";
 import { accountOf, deleteNote, listNotes, registerAccount, signInAccount, usualDrinks } from "@/server/accounts";
 import { adjustStock, catalog, ingredientList, publicStore, saveIngredient, saveProduct, setToppingAvailability, storeBySlug, storeForSeller, updateStore } from "@/server/catalog";
 import { submitCustomerDraft } from "@/server/drafts";
-import { dailyBrief } from "@/server/brief";
+import { dailyBrief, ownerSuggestions } from "@/server/brief";
 import { AppError } from "@/server/errors";
 import { advanceOrder, autoConfirmOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
@@ -47,6 +47,10 @@ async function paymentActor(request: NextRequest) {
   return { guestHash: session?.hash, storeId: user?.storeId };
 }
 
+const sessionParam = (request: NextRequest) => {
+  const value = request.nextUrl.searchParams.get("c");
+  return value ? verify.uuid.parse(value) : undefined;
+};
 function chatResponse(chat: Awaited<ReturnType<typeof openChat>>) {
   return new NextResponse(chat.stream, { headers: {
     "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Request-Id": chat.requestId,
@@ -90,14 +94,15 @@ async function route(request: NextRequest, { params }: Context) {
       if (operation === "chat" && !subId) {
         const store = await storeBySlug(id);
         const current = await guest(request);
-        if (method === "GET") return respond(await getChatState(current ? { kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: current.hash } : undefined));
+        if (method === "GET") return respond(await getChatState(current ? { kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: current.hash } : undefined, sessionParam(request)));
         if (method === "POST") {
           const input = verify.chatMessage.parse(await body(request));
           await limit(`chat-network:${clientKey(request)}`, 60, 60);
           if (!current) await limit(`guest-start:${clientKey(request)}`, 100, 600);
           const session = current ?? (await guest(request, true))!;
           await limit(`chat-session:${session.hash}`, 8, 60);
-          const response = chatResponse(await openChat({ kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: session.hash }, input.message, request.signal, input.cart));
+          const response = chatResponse(await openChat({ kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: session.hash }, input.message, request.signal, input.cart,
+            { id: input.conversationId, fresh: input.newSession }));
           if (session.newToken) setCookie(response, GUEST_COOKIE, session.newToken, GUEST_AGE, request);
           return response;
         }
@@ -164,11 +169,11 @@ async function route(request: NextRequest, { params }: Context) {
       const store = await storeForSeller(user.storeId);
       const actor = { kind: "SELLER", sellerId: user.id, storeId: user.storeId, slug: store.slug, role: user.role } as const;
       if (id === "chat" && !operation) {
-        if (method === "GET") return respond(await getChatState(actor));
+        if (method === "GET") return respond(await getChatState(actor, sessionParam(request)));
         if (method === "POST") {
           const input = verify.chatMessage.parse(await body(request));
           await limit(`seller-chat:${user.id}`, 15, 60);
-          return chatResponse(await openChat(actor, input.message, request.signal));
+          return chatResponse(await openChat(actor, input.message, request.signal, [], { id: input.conversationId, fresh: input.newSession }));
         }
       }
       if (id === "sessions" && operation && subId === "actions" && method === "GET") {
@@ -253,6 +258,7 @@ async function route(request: NextRequest, { params }: Context) {
       return respond(await savePromotion(user.storeId, verify.promotionSettings.parse(await body(request))));
     }
     if (area === "brief" && !id && method === "GET") return respond(await dailyBrief((await requireSeller(request, true)).storeId));
+    if (area === "suggestions" && !id && method === "GET") return respond(await ownerSuggestions((await requireSeller(request, true)).storeId));
     if (area === "reports" && id === "daily" && !operation && method === "GET") {
       const user = await requireSeller(request, true);
       return respond(await dailyReport(user.storeId, verify.day.parse(request.nextUrl.searchParams.get("date") || localDate())));

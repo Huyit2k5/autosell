@@ -111,3 +111,36 @@ it("builds the daily brief from real orders and falls back to plain numbers with
     await db.delete(schema.dailyBriefs).where(inArray(schema.dailyBriefs.storeId, [store.id]));
   }
 });
+
+it("suggests restocking a low product by its sales pace, and flags orders left waiting", { timeout: 30000 }, async () => {
+  const { db, schema, store, tea, cake, guest, place, complete, setStock, stockOf } = await world();
+  const { ownerSuggestions } = await import("../../src/server/brief");
+  const teaStock = await stockOf(tea.id), cakeStock = await stockOf(cake.id);
+  const hash = await guest();
+  await setStock(tea.id, 50);
+  const sold = await place(hash, [{ productId: tea.id, quantity: 7, options: {} }]);
+  await complete(sold.id);
+  const waiting = await place(await guest(), [{ productId: tea.id, quantity: 1, options: {} }]);
+  try {
+    // Seven cups sold three days ago is one a day; with 3 left the suggestion is the 10-cup minimum.
+    await db.update(schema.orders).set({ createdAt: new Date(Date.now() - 3 * 24 * 3600 * 1000) }).where(eq(schema.orders.id, sold.id));
+    await db.update(schema.orders).set({ createdAt: new Date(Date.now() - 30 * 60 * 1000) }).where(eq(schema.orders.id, waiting.id));
+    await setStock(tea.id, 3);
+    await setStock(cake.id, 2); // Never sold in the window: restock only, not also called slow.
+    const found = await ownerSuggestions(store.id);
+    expect(found).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "RESTOCK", productId: tea.id, quantity: 10 }),
+      expect.objectContaining({ kind: "STUCK" }),
+    ]));
+    expect(found.some(item => item.id === `restock:${cake.id}`)).toBe(true);
+    expect(found.some(item => item.kind === "SLOW" && item.title.startsWith(cake.name))).toBe(false);
+    expect(found.find(item => item.kind === "STUCK")!.title).toMatch(/^\d+ đơn chờ xác nhận quá 10 phút$/);
+
+    await setStock(tea.id, 40);
+    expect((await ownerSuggestions(store.id)).some(item => item.id === `restock:${tea.id}`)).toBe(false);
+  } finally {
+    await setStock(tea.id, teaStock);
+    await setStock(cake.id, cakeStock);
+    await db.update(schema.orders).set({ status: "CANCELLED", reason: "test" }).where(eq(schema.orders.id, waiting.id));
+  }
+});

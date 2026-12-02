@@ -11,3 +11,6 @@ compose.override.yml
 
 *.tar
 .serena/
+
+# Judges guide contains test-account passwords
+docs/Huong_dan_su_dung_TwoChickens.*

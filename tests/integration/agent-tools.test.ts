@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Order } from "../../src/lib/domain";
 import type { ChatActor } from "../../src/server/drafts";
 
@@ -309,4 +309,67 @@ it("derives kcal for a new product from its recipe and follows ingredient edits 
   expect((await catalog(store.id)).find(item => item.sku === "TEST-RECIPE")!.recipe).toBeUndefined();
   await expect(saveProduct(store.id, { ...input, sku: "TEST-RECIPE-2", recipe: { lines: [{ ingredient: "khong-co", grams: { m: 1, l: 1 } }] } }))
     .rejects.toMatchObject({ status: 422 });
+});
+
+it("proposes stock changes and new products for the owner without writing anything", async () => {
+  const { db } = await import("../../src/server/db");
+  const { inventory, products } = await import("../../src/server/schema");
+  const stockOf = async (id: string) => (await db.select({ stock: inventory.stock }).from(inventory).where(eq(inventory.productId, id)))[0].stock;
+  const [flan] = (await invoke("owner", "search_products", { query: "flan" }) as { products: { id: string; name: string; stock: number }[] }).products;
+  const before = await stockOf(flan.id);
+  expect(await invoke("owner", "propose_stock_change", { productId: flan.id, delta: 10 })).toMatchObject({
+    proposal: { kind: "STOCK", productId: flan.id, stock: before, delta: 10 } });
+  expect(await invoke("owner", "propose_stock_change", { productId: flan.id, setTo: before + 4 })).toMatchObject({ proposal: { delta: 4 } });
+  await expect(invoke("owner", "propose_stock_change", { productId: flan.id, setTo: before })).rejects.toMatchObject({ status: 422 });
+  await expect(invoke("owner", "propose_stock_change", { productId: flan.id, delta: -(before + 1) })).rejects.toMatchObject({ status: 422 });
+  await expect(invoke("owner", "propose_stock_change", { productId: flan.id, delta: 1, setTo: 5 })).rejects.toThrow();
+  expect(await stockOf(flan.id)).toBe(before);
+
+  const catalogSize = (await db.select({ id: products.id }).from(products)).length;
+  const { proposal } = await invoke("owner", "propose_new_product", { name: "Trà vải thử", category: "Trà trái cây", price: 35000, initialStock: 12 }) as
+    { proposal: { kind: string; sku: string; initialStock: number; payload: { groups: { code: string }[]; active: boolean } } };
+  expect(proposal).toMatchObject({ kind: "PRODUCT", initialStock: 12, payload: { active: true } });
+  expect(proposal.payload.groups.map(group => group.code)).toEqual(["sugar", "ice"]);
+  expect(proposal.sku).toMatch(/^AI-[0-9A-F]{6}$/);
+  expect((await invoke("owner", "propose_new_product", { name: "Bánh flan", category: "Bánh ngọt", price: 20000 }).catch((error: unknown) => error)))
+    .toMatchObject({ status: 409 });
+  expect((await db.select({ id: products.id }).from(products)).length).toBe(catalogSize);
+
+  await expect(invoke("staff", "propose_stock_change", { productId: flan.id, delta: 5 })).rejects.toThrow("Tool is not allowed");
+  await expect(invoke("staff", "propose_new_product", { name: "Trà vải thử", category: "Trà trái cây", price: 35000 })).rejects.toThrow("Tool is not allowed");
+  await expect(invoke("first", "propose_stock_change", { productId: flan.id, delta: 5 })).rejects.toThrow("Tool is not allowed");
+});
+
+it("keeps several chat sessions per actor and sends the model only what the summary has not covered", async () => {
+  const { db } = await import("../../src/server/db");
+  const { conversations, guestSessions, messages, stores } = await import("../../src/server/schema");
+  const { conversationMessages, findConversation, getChatState, startRun } = await import("../../src/server/agent/conversations");
+  const [store] = await db.select().from(stores).where(eq(stores.slug, "quan-ha"));
+  const hash = randomUUID(), other = randomUUID();
+  await db.insert(guestSessions).values([hash, other].map(value => ({ hash: value, expires: new Date(Date.now() + 3600000) })));
+  const actor = { kind: "CUSTOMER", storeId: store.id, slug: store.slug, guestHash: hash } as const;
+
+  const first = await findConversation(actor, true);
+  await startRun(actor, first!.id, randomUUID(), "test-only", "Câu hỏi đầu tiên của phiên một", 1000000);
+  const second = await findConversation(actor, true, { fresh: true });
+  expect(second!.id).not.toBe(first!.id);
+  await startRun(actor, second!.id, randomUUID(), "test-only", "Phiên hai bắt đầu ở đây", 1000000);
+
+  expect((await findConversation(actor, true))!.id).toBe(second!.id);
+  expect((await findConversation(actor, false, { id: first!.id }))!.id).toBe(first!.id);
+  const state = await getChatState(actor);
+  expect(state).toMatchObject({ conversationId: second!.id, messages: [{ content: "Phiên hai bắt đầu ở đây" }] });
+  expect(state.sessions.map(row => row.title)).toEqual(["Phiên hai bắt đầu ở đây", "Câu hỏi đầu tiên của phiên một"]);
+  expect((await getChatState(actor, first!.id)).messages[0].content).toBe("Câu hỏi đầu tiên của phiên một");
+
+  const stranger = { ...actor, guestHash: other } as const;
+  await expect(findConversation(stranger, false, { id: first!.id })).rejects.toMatchObject({ status: 404 });
+  expect((await getChatState(stranger)).sessions).toEqual([]);
+
+  const [kept] = await db.insert(messages).values({ conversationId: second!.id, role: "ASSISTANT", content: "Trả lời sau tóm tắt" }).returning();
+  await db.update(conversations).set({ summary: "- Khách hỏi về phiên hai", summaryUntil: sql`(select created_at from messages where id = ${kept.id})` })
+    .where(eq(conversations.id, second!.id));
+  await db.insert(messages).values({ conversationId: second!.id, role: "USER", content: "Tin mới hơn" });
+  expect((await conversationMessages(second!.id, 20, true)).map(row => row.content)).toEqual(["Tin mới hơn"]);
+  expect((await conversationMessages(second!.id, 20)).map(row => row.content)).toHaveLength(3);
 });

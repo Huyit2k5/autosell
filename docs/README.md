@@ -94,6 +94,12 @@ Chọn `LLM_PROVIDER` trong `.env.local` khi chạy local hoặc `.env` của Do
 
 Với model tự host, đặt base URL đến tiền tố API, ví dụ `https://ai.company.example/v1`. Backend AutoSell cần truy cập được máy chủ đó. Provider gửi key qua `Authorization: Bearer`. API cần hỗ trợ `/chat/completions`, gọi tool qua streaming và trả usage qua `stream_options.include_usage` để Agent theo dõi hạn mức token.
 
+Để giảm chi phí, đặt thêm `OPENAI_COMPATIBLE_FAST_MODEL_ID` (model rẻ, nhanh). Bộ định tuyến bằng luật trong `src/server/agent/router.ts` gửi câu hỏi thông thường của khách và bản tin đầu ngày sang model này. Người bán, câu hỏi dinh dưỡng, tin dài hoặc tin có từ khóa thao tác (đặt, thêm, bớt, đổi, hủy, chốt, giỏ hàng, mã giảm giá) luôn dùng `OPENAI_COMPATIBLE_MODEL_ID`. Để trống biến này thì mọi lượt dùng một model. Mỗi lượt ghi tầng đã chọn vào metadata Langfuse (`route`) và model đã dùng vào `agent_runs`.
+
+Với DeepSeek, đặt `OPENAI_COMPATIBLE_BASE_URL=https://api.deepseek.com`, model mạnh `deepseek-v4-pro` và model nhanh `deepseek-flash`. Khi base URL là `api.deepseek.com`, backend tự gửi `thinking: {"type":"disabled"}` vì chế độ suy luận mặc định đòi trả lại `reasoning_content` ở mỗi lượt gọi tool, điều mà SDK không làm.
+
+Mỗi người dùng chat có thể mở nhiều phiên: nút **Phiên mới** bắt đầu cuộc trò chuyện khác, nút đồng hồ mở lại phiên cũ. Phiên dài được tự tóm tắt bằng model nhanh (xem `compactConversation` trong `src/server/agent/conversations.ts`), và lượt tóm tắt tính vào `DAILY_TOKEN_BUDGET`. Chủ quán còn có thể nhắn trợ lý để nhập thêm tồn kho hoặc thêm món mới: trợ lý chỉ tạo thẻ đề xuất, chỉ khi chủ quán bấm **Xác nhận** thì hệ thống mới ghi.
+
 Sau khi cấu hình, chạy `npm run ai:smoke`. Lệnh kiểm tra model gọi tool thử một lần và trả lời qua stream sau khi nhận kết quả, dùng dữ liệu thử riêng. Xem [runbook EC2 Singapore](./aws-deployment.md) để chạy trên AWS.
 
 ## Kiểm thử chat và thanh toán

@@ -163,6 +163,21 @@ function decide(request: FixtureRequest): Step {
     return filtered ? { text: filtered.products?.map(product => product.name).join(", ") || "Em chưa tìm thấy món phù hợp." }
       : { name: "search_products", input: { inStock: true, filters: { category: "Trà trái cây", maxPrice: 39999, options: { sugar: "less" } } } };
   }
+  if (input.startsWith("nhap them ") && input.includes("flan")) {
+    // propose_stock_change is hidden until a product is looked up, so the owner is recognised by the other proposal tool.
+    if (!enabled("propose_new_product")) return { text: "Chỉ chủ quán được chỉnh tồn kho." };
+    if (output("propose_stock_change")) return { text: "Em đã chuẩn bị đề xuất nhập thêm, chủ quán bấm Xác nhận để áp dụng." };
+    const flan = output("search_products")?.products?.[0];
+    if (!flan) return { name: "search_products", input: { query: "flan" } };
+    return { name: "propose_stock_change", input: { productId: flan.id, delta: Number(input.match(/(\d+) ly/)?.[1] ?? 10) } };
+  }
+  if (input.startsWith("them mon moi")) {
+    if (!enabled("propose_new_product")) return { text: "Chỉ chủ quán được thêm món." };
+    if (output("propose_new_product")) return { text: "Em đã chuẩn bị đề xuất món mới, chủ quán bấm Xác nhận để thêm vào menu." };
+    const match = userText.match(/món mới:\s*(.+?)\s+([\d.]+)\s*(?:đồng|đ)/i);
+    return match ? { name: "propose_new_product", input: { name: match[1], category: "Trà trái cây", price: Number(match[2].replaceAll(".", "")) } }
+      : { text: "Anh/chị cho em xin tên món và giá nhé." };
+  }
   if (input.includes("doanh thu")) {
     const range = input.match(/tu (\d{4}-\d{2}-\d{2}) den (\d{4}-\d{2}-\d{2})/);
     const report = output("get_sales_summary");

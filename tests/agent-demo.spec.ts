@@ -61,7 +61,7 @@ test("bỏ dòng trống ở đầu và cuối phản hồi, giữ ngắt đoạ
       await route.fulfill({ contentType: "application/x-ndjson", body: events.map(event => JSON.stringify(event)).join("\n") + "\n" });
     } else if (submitted) {
       await waitForStreamCheck;
-      const state: ChatState = { conversationId: null, order: null,
+      const state: ChatState = { conversationId: null, order: null, sessions: [],
         messages: [{ id: "test-reply", role: "ASSISTANT", content: `\n\n${savedText}\n` }] };
       await route.fulfill({ json: state });
     } else {

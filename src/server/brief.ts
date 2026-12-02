@@ -13,7 +13,7 @@ export type BriefFacts = {
   day: string;
   yesterday: { date: string; orders: number; cups: number; revenue: number; cancelled: number };
   top: { name: string; cups: number; weekAverage: number }[];
-  lowStock: { name: string; stock: number; dailyAverage: number; daysLeft: number | null }[];
+  lowStock: { productId: string; name: string; stock: number; dailyAverage: number; daysLeft: number | null }[];
   noSales: string[];
 };
 
@@ -43,7 +43,7 @@ export async function briefFacts(storeId: string, today: string): Promise<BriefF
   const rows = await db.select({ id: products.id, name: products.name, stock: inventory.stock }).from(products)
     .innerJoin(inventory, eq(inventory.productId, products.id)).where(and(eq(products.storeId, storeId), eq(products.active, true)));
   const average = (id: string) => (perProduct.get(id)?.prior ?? 0) / 7;
-  const lowStock = rows.map(row => ({ name: row.name, stock: row.stock, dailyAverage: round(average(row.id)),
+  const lowStock = rows.map(row => ({ productId: row.id, name: row.name, stock: row.stock, dailyAverage: round(average(row.id)),
     daysLeft: average(row.id) > 0 ? round(row.stock / average(row.id)) : null }))
     .filter(row => row.stock <= LOW_STOCK || (row.daysLeft !== null && row.daysLeft < 1.5)).sort((a, b) => a.stock - b.stock);
   const seen = perProduct.size > 0;
@@ -55,6 +55,30 @@ export async function briefFacts(storeId: string, today: string): Promise<BriefF
     lowStock,
     noSales: seen ? rows.filter(row => !perProduct.has(row.id)).map(row => row.name) : [],
   };
+}
+
+export type Suggestion = { id: string; kind: "RESTOCK" | "SLOW" | "STUCK"; title: string; detail: string; productId?: string; quantity?: number };
+const COVER_DAYS = 5, STUCK_MINUTES = 10;
+
+// Rules decide what to suggest and how much, so this list costs no model tokens. The owner approves by tapping the action.
+export async function ownerSuggestions(storeId: string): Promise<Suggestion[]> {
+  const facts = await briefFacts(storeId, localDate());
+  const out: Suggestion[] = facts.lowStock.map(row => {
+    const quantity = Math.ceil(Math.max(10, Math.ceil(row.dailyAverage * COVER_DAYS) - row.stock) / 5) * 5;
+    const pace = row.dailyAverage ? `, bán trung bình ${row.dailyAverage} ly/ngày${row.daysLeft !== null ? ` (đủ khoảng ${row.daysLeft} ngày)` : ""}` : "";
+    return { id: `restock:${row.productId}`, kind: "RESTOCK", productId: row.productId, quantity, title: `Nên nhập thêm ${row.name}`,
+      detail: `Còn ${row.stock} ly${pace}. Gợi ý nhập ${quantity} ly để đủ khoảng ${COVER_DAYS} ngày.` };
+  });
+  const [stuck] = await db.select({ count: sql<number>`count(*)::int`, minutes: sql<number | null>`floor(extract(epoch from now() - min(${orders.createdAt})) / 60)::int` })
+    .from(orders).where(and(eq(orders.storeId, storeId), eq(orders.status, "PENDING_CONFIRMATION"),
+      sql`${orders.createdAt} < now() - make_interval(mins => ${STUCK_MINUTES})`));
+  if (stuck.count) out.push({ id: "stuck", kind: "STUCK", title: `${stuck.count} đơn chờ xác nhận quá ${STUCK_MINUTES} phút`,
+    detail: `Đơn lâu nhất đã chờ ${stuck.minutes} phút. Xác nhận hoặc hủy ở danh sách bên dưới để khách không phải đợi.` });
+  // A product that is nearly out cannot be judged slow, and the restock advice above already covers it.
+  const low = new Set(facts.lowStock.map(row => row.name));
+  for (const name of facts.noSales.filter(name => !low.has(name)).slice(0, 3)) out.push({ id: `slow:${name}`, kind: "SLOW", title: `${name} chưa bán được ly nào trong 8 ngày`,
+    detail: "Cân nhắc giảm giá, đưa lên đầu menu hoặc ẩn món." });
+  return out;
 }
 
 // Used when no model is configured or it fails, so the owner still gets the numbers.
@@ -76,7 +100,7 @@ export async function dailyBrief(storeId: string) {
   if (stored) return { day: stored.day, facts: stored.facts as BriefFacts, summary: stored.summary };
   const facts = await briefFacts(storeId, today);
   // agentModel() throws when no provider is configured, so build the request inside the try.
-  const summary = await (async () => (await generateText({ model: agentModel(), system, prompt: JSON.stringify(facts), maxOutputTokens: 400,
+  const summary = await (async () => (await generateText({ model: agentModel("fast"), system, prompt: JSON.stringify(facts), maxOutputTokens: 400,
     abortSignal: AbortSignal.timeout(20000) })).text.trim())().then(text => text || plainSummary(facts)).catch(() => plainSummary(facts));
   await db.insert(dailyBriefs).values({ storeId, day: today, facts, summary }).onConflictDoNothing();
   const [saved] = await db.select().from(dailyBriefs).where(and(eq(dailyBriefs.storeId, storeId), eq(dailyBriefs.day, today)));

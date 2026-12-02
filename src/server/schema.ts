@@ -122,9 +122,14 @@ export const conversations = pgTable("conversations", {
   sellerId: uuid("seller_id").references(() => users.id),
   focusOrderId: uuid("focus_order_id").references((): AnyPgColumn => orders.id, { onDelete: "set null" }),
   pendingQuote: jsonb("pending_quote").$type<DraftQuote>(),
+  title: text(),
+  // Older messages are folded into summary; only messages after summaryUntil go back to the model verbatim.
+  summary: text(),
+  summaryUntil: timestamp("summary_until", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   createdAt: created(),
 }, t => [
-  unique().on(t.storeId, t.guestHash), unique().on(t.storeId, t.sellerId),
+  index().on(t.storeId, t.guestHash, t.updatedAt), index().on(t.storeId, t.sellerId, t.updatedAt),
   check("conversation_actor", sql`(${t.channel} = 'CUSTOMER' and ${t.guestHash} is not null and ${t.sellerId} is null) or
     (${t.channel} = 'SELLER' and ${t.sellerId} is not null and ${t.guestHash} is null)`),
 ]);

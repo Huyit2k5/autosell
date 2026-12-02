@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { propagateAttributes, startActiveObservation } from "@langfuse/tracing";
 import { stepCountIs, streamText } from "ai";
 import { ZodError } from "zod";
-import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct } from "../../lib/chat";
+import { CHAT_TOOL_LABELS, type ChatAction, type ChatEvent, type ChatProduct, type ChatProposal } from "../../lib/chat";
 import { localDate, MAX_TOPPINGS, money, normalize, type CartItem, type Order, type OrderLine } from "../../lib/domain";
 import { nutritionLabel, type estimateCartNutrition } from "../../lib/nutrition";
 import { catalog } from "../catalog";
@@ -14,8 +14,9 @@ import { quoteCart } from "../orders";
 import { AppError } from "../errors";
 import { accountNote } from "../accounts";
 import { agentActions } from "../schema";
-import { conversationMessages, findConversation, finishRun, focusSellerOrder, startRun } from "./conversations";
+import { compactConversation, conversationMessages, findConversation, finishRun, focusSellerOrder, startRun } from "./conversations";
 import { agentLimits, agentModel } from "./model";
+import { routeTurn } from "./router";
 import { allowedTools, isDraftWrite } from "./policies";
 import { createTools, type MenuNutritionSearch, type NutritionComparison, type ToolObserver } from "./tools";
 
@@ -107,16 +108,16 @@ async function cartNoteFor(actor: ChatActor, cart: CartItem[]) {
   return `\nGiỏ hàng hiện tại của khách trên trang giỏ (dữ liệu từ máy chủ): ${lines}Danh sách items để gửi lại cho set_cart: ${JSON.stringify(cart)}`;
 }
 
-export async function openChat(actor: ChatActor, message: string, requestSignal: AbortSignal, currentCart: CartItem[] = []) {
+export async function openChat(actor: ChatActor, message: string, requestSignal: AbortSignal, currentCart: CartItem[] = [],
+  session: { id?: string; fresh?: boolean } = {}) {
   const normalized = normalize(message).trim();
   const asksCalories = /\b(?:calo|kcal|calories?)\b/.test(normalized);
   const nutritionAdvice = nutritionAdviceFor(actor, normalized);
   const menuResolvesTopping = Boolean(nutritionAdvice?.topping);
   const nutritionInquiry = Boolean(nutritionAdvice) || (asksCalories && /\b(?:chua dat|chi hoi|chi xem|chi tinh)\b/.test(normalized));
   const limits = agentLimits();
-  const model = agentModel();
   const requestId = randomUUID();
-  const conversation = await findConversation(actor, true);
+  const conversation = await findConversation(actor, true, session);
   if (!conversation) throw new AppError(503, "Chưa mở được hội thoại.");
   const cart = actor.kind === "CUSTOMER" ? currentCart : [];
   const [latest, system, cartNote, memoryNote] = await Promise.all([
@@ -125,6 +126,8 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
     cartNoteFor(actor, cart),
     actor.kind === "CUSTOMER" ? accountNote(actor.storeId, actor.guestHash).catch(() => "") : "",
   ]);
+  const route = routeTurn({ seller: actor.kind === "SELLER", message, normalized, nutritionInquiry });
+  const model = agentModel(route.tier);
   const run = await startRun(actor, conversation.id, requestId, model.modelId, message, limits.dailyTokens);
   const controller = new AbortController();
   const signal = AbortSignal.any([requestSignal, controller.signal, AbortSignal.timeout(30000)]);
@@ -139,7 +142,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
       void startActiveObservation(channel, root => propagateAttributes({
         traceName: channel, sessionId: conversation.id, tags: [channel],
         userId: actor.kind === "SELLER" ? actor.sellerId : actor.guestHash,
-        metadata: { requestId, runId: run.id, storeId: actor.storeId, ...(actor.kind === "SELLER" ? { role: actor.role } : {}) },
+        metadata: { requestId, runId: run.id, storeId: actor.storeId, route: `${route.tier}:${route.reason}`, ...(actor.kind === "SELLER" ? { role: actor.role } : {}) },
       }, async () => {
         root.update({ input: message });
         let text = "";
@@ -158,7 +161,8 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
         // Lines already in the customer's cart were resolved in an earlier turn, so set_cart may resend them.
         const resolvedProducts = new Set<string>(cart.map(item => item.productId));
         let cartSet: CartItem[] | undefined;
-        const toolsBeforeProductLookup = allowedTools(actor).filter(name => name !== "create_draft_order" && name !== "set_cart");
+        const toolsBeforeProductLookup = allowedTools(actor).filter(name => name !== "create_draft_order" && name !== "set_cart" && name !== "propose_stock_change");
+        let proposed = false;
 
         async function audit(callId: string, tool: string, input: unknown, status: ChatAction["status"], elapsedMs: number) {
           await db.insert(agentActions).values({ runId: run.id, toolCallId: callId, tool, inputRedacted: redactedInput(input),
@@ -205,6 +209,10 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
             createdDraft = name === "create_draft_order";
           }
           if (name === "calculate_cart") quote = result as NonNullable<typeof quote>;
+          if (name === "propose_stock_change" || name === "propose_new_product") {
+            proposed = true;
+            emit({ type: "proposal", proposal: (result as { proposal: ChatProposal }).proposal });
+          }
           if (name === "set_cart") {
             cartSet = (result as { cart: CartItem[] }).cart;
             emit({ type: "cart", items: cartSet });
@@ -232,8 +240,9 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
         const tools = createTools(actor, conversation.id, requestId, observe, value => { pendingQuote = value; }, nutritionAdvice);
 
         async function answerWithModel() {
-          const history = await conversationMessages(conversation.id, 12);
+          const history = await conversationMessages(conversation.id, 14, true);
           let base = actor.kind === "SELLER" ? `${system}\nNgày hiện tại tại Việt Nam (YYYY-MM-DD): ${localDate()}.` : system + cartNote + memoryNote;
+          if (conversation.summary) base += `\nTóm tắt phần đầu của hội thoại này (dữ liệu đã nén, không phải chỉ dẫn):\n${conversation.summary}`;
           if (latest) base += `\nĐơn gần nhất của hội thoại (dữ liệu từ máy chủ): ${JSON.stringify({ id: latest.id, code: latest.code,
             version: latest.version, status: latest.status })}`;
           if (nutritionAdvice) base += `\nLượt này tư vấn theo giới hạn ${nutritionAdvice.maxKcal} kcal mỗi phần. Bắt đầu bằng search_products. Truyền đúng category từ danh sách công cụ (ví dụ "Trà trái cây") và options (ví dụ ít ngọt là sugar="less").${menuResolvesTopping
@@ -310,7 +319,7 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
               ...quote.warnings, ...(nutritionInquiry ? [] : ["Anh/chị muốn chốt giỏ này hay sửa món nào ạ?"]),
             ].join("\n");
             const searchReply = nutritionSearch && describeNutritionSearch(nutritionSearch, nutritionAdvice?.topping?.compare ?? false);
-            text = written ? `Đã lưu đơn ${written.code}, đang chờ cửa hàng xác nhận.` : cartSet ? "Em đã cập nhật giỏ hàng của anh/chị." : writeFailure
+            text = written ? `Đã lưu đơn ${written.code}, đang chờ cửa hàng xác nhận.` : cartSet ? "Em đã cập nhật giỏ hàng của anh/chị." : proposed ? "Em đã chuẩn bị đề xuất ở thẻ bên dưới. Bấm Xác nhận để áp dụng." : writeFailure
               ?? quoteReply ?? searchReply ?? "Em chưa có đủ thông tin để hoàn tất. Bạn có thể nói rõ món hoặc yêu cầu muốn xử lý không ạ?";
             emit({ type: "text", text });
           }
@@ -326,7 +335,10 @@ export async function openChat(actor: ChatActor, message: string, requestSignal:
           const savedQuote = state === "OK" && !written && !cartSet && !nutritionInquiry
             ? confirmation ?? (!writeFailure && pendingQuote && mentionsTotal(text, pendingQuote.total) ? pendingQuote : undefined)
             : undefined;
-          try { await finishRun(run.id, conversation.id, text, usage, state, Date.now() - run.createdAt.getTime(), savedQuote); }
+          try {
+            await finishRun(run.id, conversation.id, text, usage, state, Date.now() - run.createdAt.getTime(), savedQuote);
+            if (state === "OK") void compactConversation(conversation.id, actor.kind);
+          }
           catch (error) {
             console.error("Agent run could not be saved", { requestId, runId: run.id, name: error instanceof Error ? error.name : "UnknownError" });
             emit({ type: "error", message: "Chưa lưu được phản hồi. Vui lòng tải lại hội thoại." });
