@@ -68,15 +68,32 @@ it("saves, caps, scopes and deletes the preferences the agent remembers", async 
 
   await expect(remember(randomUUID(), "Không uống đồ có sữa")).rejects.toMatchObject({ status: 403 });
   const lan = await register("Lan"), minh = await register("Minh");
-  expect(await remember(lan.hash, "  Không uống   đồ có sữa ")).toEqual({ saved: "Không uống đồ có sữa" });
+  expect(await remember(lan.hash, "  Không uống   đồ có sữa ")).toEqual({ saved: "Không uống đồ có sữa", removed: [] });
   await remember(lan.hash, "Không uống đồ có sữa");
   await remember(minh.hash, "Thích vị đào");
   const [mine] = await listNotes(lan.id);
   expect(await listNotes(lan.id)).toHaveLength(1);
-  expect(await accountNote(store.id, lan.hash)).toContain("- Không uống đồ có sữa");
+  expect(await accountNote(store.id, lan.hash)).toContain(`- ${mine.id}: Không uống đồ có sữa`);
   expect(await accountNote(store.id, lan.hash)).not.toContain("Thích vị đào");
   await expect(deleteNote(minh.id, mine.id)).rejects.toMatchObject({ status: 404 });
 
+
+  const hoa = await register("Hoa");
+  const replace = (guestHash: string, note: string, replaces: string[]) => createTools({ ...base, guestHash }, randomUUID(), randomUUID(), async (_name, _id, _input, run) => run())
+    .remember_preference.execute!({ note, replaces }, { toolCallId: randomUUID(), messages: [] });
+  await remember(hoa.hash, "Thích nhiều đường");
+  await remember(hoa.hash, "Thích trà đào");
+  const [sweet, peach] = await listNotes(hoa.id);
+  // Contradicting notes go in the same save; ids from another account or made up remove nothing.
+  expect(await replace(hoa.hash, "Ăn kiêng, ít đường", [sweet.id, mine.id, randomUUID()])).toEqual({ saved: "Ăn kiêng, ít đường", removed: ["Thích nhiều đường"] });
+  expect((await listNotes(hoa.id)).map(item => item.note)).toEqual([peach.note, "Ăn kiêng, ít đường"]);
+  expect((await listNotes(lan.id)).map(item => item.id)).toContain(mine.id);
+  await remember(hoa.hash, "Thích nhiều đường");
+  for (let index = 3; index < MAX_NOTES; index++) await remember(hoa.hash, `Ghi nhớ số ${index}`);
+  const [stale] = (await listNotes(hoa.id)).filter(item => item.note === "Thích nhiều đường");
+  await expect(remember(hoa.hash, "Ghi nhớ thừa")).rejects.toMatchObject({ status: 409 });
+  await replace(hoa.hash, "Ghi nhớ thừa", [stale.id]); // Freed room counts, so a full list can still swap a note.
+  expect(await listNotes(hoa.id)).toHaveLength(MAX_NOTES);
   const listOrders = (guestHash: string) => createTools({ ...base, guestHash }, randomUUID(), randomUUID(), async (_name, _id, _input, run) => run())
     .list_my_orders.execute!({}, { toolCallId: randomUUID(), messages: [] }) as Promise<{ orders: { code: string; items: { name: string }[] }[] }>;
   await expect(listOrders(randomUUID())).rejects.toMatchObject({ status: 403 });

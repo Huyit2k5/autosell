@@ -159,12 +159,13 @@ export function createTools(actor: ChatActor, conversationId: string, requestId:
         const result = await quoteCart(actor.slug, items, undefined, pricingCustomer({}));
         return { cart: items, lines: result.items, total: result.total, accepting: result.accepting, warnings: result.warnings };
       }),
-    remember_preference: define("remember_preference", "Lưu một điều khách dặn về khẩu vị hoặc thói quen lâu dài (ví dụ \"ít ngọt\", \"không uống đồ có sữa\", \"dị ứng đậu phộng\") để lần sau nhớ. Chỉ gọi khi khách tự nói điều đó hoặc nhờ nhớ, mỗi lần một ý ngắn viết ở ngôi thứ ba. Chỉ khách đã đăng nhập mới lưu được.",
-      z.strictObject({ note: z.string().trim().min(3).max(120).describe("Một ý ngắn, ví dụ: Không uống đồ có sữa") }), async ({ note }) => {
+    remember_preference: define("remember_preference", "Lưu một điều khách dặn về khẩu vị hoặc thói quen lâu dài (ví dụ \"ít ngọt\", \"không uống đồ có sữa\", \"dị ứng đậu phộng\") để lần sau nhớ. Chỉ gọi khi khách tự nói điều đó hoặc nhờ nhớ, mỗi lần một ý ngắn viết ở ngôi thứ ba. Nếu ý mới mâu thuẫn hoặc thay thế ghi nhớ cũ trong khối “Điều khách đã dặn em nhớ”, đưa id ghi nhớ cũ vào replaces để xóa chúng trong cùng lần lưu. Chỉ khách đã đăng nhập mới lưu được.",
+      z.strictObject({ note: z.string().trim().min(3).max(120).describe("Một ý ngắn, ví dụ: Không uống đồ có sữa"),
+        replaces: z.array(uuid).max(5).optional().describe("id các ghi nhớ cũ bị ý mới thay thế") }), async ({ note, replaces }) => {
         if (actor.kind !== "CUSTOMER") throw new AppError(403, "Chỉ khách mới có ghi nhớ sở thích.");
         const account = await accountOf(actor.storeId, actor.guestHash);
         if (!account) throw new AppError(403, "Khách chưa đăng nhập nên chưa lưu được. Mời khách đăng nhập ở trang Tài khoản.");
-        return addNote(account.id, note);
+        return addNote(account.id, note, replaces);
       }),
     list_my_orders: define("list_my_orders", "Liệt kê tối đa 10 đơn đã đặt của khách đã đăng nhập, đơn mới nhất xếp đầu tiên (mã, trạng thái, tổng tiền, món). Dùng khi khách hỏi về đơn hoặc món đã uống trước đây. Muốn xem chi tiết một đơn thì dùng get_order với mã đơn.",
       z.strictObject({}), async () => {
