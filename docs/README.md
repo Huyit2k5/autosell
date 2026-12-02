@@ -102,6 +102,18 @@ Mỗi người dùng chat có thể mở nhiều phiên: nút **Phiên mới** b
 
 Sau khi cấu hình, chạy `npm run ai:smoke`. Lệnh kiểm tra model gọi tool thử một lần và trả lời qua stream sau khi nhận kết quả, dùng dữ liệu thử riêng. Xem [runbook EC2 Singapore](./aws-deployment.md) để chạy trên AWS.
 
+## Thông báo đơn mới qua Zalo Bot
+
+Khi khách đặt đơn từ menu, backend gửi một tin cho chủ quán qua [Zalo Bot](https://bot.zapps.me/docs): mã đơn, tên khách, các món, tổng tiền, ghi chú và đường dẫn tới hộp đơn. Việc này do luật làm, không tốn token AI, và nếu gửi lỗi thì đơn vẫn được tạo bình thường (xem `src/server/zalo.ts`). Gói Basic miễn phí cho 3.000 tin mỗi tháng và 50 người dùng cho mỗi bot.
+
+1. Trong Zalo, nhắn "Zalo Bot Manager", chọn **Tạo bot** (tên bắt đầu bằng "Bot"). Token được gửi về Zalo của bạn.
+2. Trên server, đặt `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET` (chuỗi ngẫu nhiên 8 đến 256 ký tự) trong `.env`, rồi `docker compose up -d web`.
+3. Đăng ký webhook: `npm run zalo:webhook -- https://tên-miền-của-bạn`. Bot sẽ gửi sự kiện tới `/api/webhooks/zalo`, kiểm tra header `X-Bot-Api-Secret-Token`.
+4. Nhắn một tin bất kỳ cho bot: bot trả lời mã chat của bạn. Đặt mã đó vào `ZALO_CHAT_IDS` (nhiều người thì cách nhau bằng dấu phẩy) và khởi động lại `web`. Để trống `ZALO_BOT_TOKEN` hoặc `ZALO_CHAT_IDS` thì tính năng gửi thông báo tắt.
+
+Mỗi chat chỉ được bot trả lời mã tối đa 3 lần trong 10 phút. Một bot Zalo chỉ có một webhook, nên đăng ký webhook sẽ thay webhook cũ của bot đó. Khi chưa có webhook (chạy local), `npm run zalo:chat-id` thay cho bước 3 và 4: nhắn bot rồi script in ra mã chat bằng `getUpdates`. Đơn do chủ quán tạo trong trợ lý không gửi tin, vì chủ quán đang ở trong ứng dụng.
+
+
 ## Kiểm thử chat và thanh toán
 
 Chạy `npm run test:unit` cho tính giá, tìm món và phân quyền công cụ. Dùng PostgreSQL kiểm thử riêng, chạy `npm run db:migrate` và `npm run db:demo` trên DB đó, rồi đặt `TEST_DATABASE_URL` để chạy `npm run test:integration` và `npm run test:e2e`. Chạy `npm run build` trước Playwright và eval.

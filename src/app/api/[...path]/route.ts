@@ -10,6 +10,7 @@ import { adjustStock, catalog, ingredientList, publicStore, saveIngredient, save
 import { submitCustomerDraft } from "@/server/drafts";
 import { dailyBrief, ownerSuggestions } from "@/server/brief";
 import { AppError } from "@/server/errors";
+import { notifyNewOrder, receiveZaloWebhook } from "@/server/zalo";
 import { advanceOrder, autoConfirmOrder, dailyReport, getOrder, history, placeOrder, queue, quoteCart, savePromotion, trackedOrder } from "@/server/orders";
 import { confirmDraft, issueApprovalNonce } from "@/server/payment/approval";
 import { paymentDetails, receivePaymentWebhook, retryPayment, simulatePayment } from "@/server/payment/service";
@@ -66,6 +67,9 @@ async function route(request: NextRequest, { params }: Context) {
     if (extra.length && !customerSubmit) throw new AppError(404, "Không tìm thấy đường dẫn.");
     if (method === "POST" && area === "webhooks" && id === "payment" && !operation) {
       return respond(await receivePaymentWebhook(await rawBody(request), request.headers.get("x-payment-timestamp"), request.headers.get("x-payment-signature")));
+    }
+    if (method === "POST" && area === "webhooks" && id === "zalo" && !operation) {
+      return respond(await receiveZaloWebhook(await rawBody(request), request.headers.get("x-bot-api-secret-token"), chatId => limit(`zalo-reply:${chatId}`, 3, 600)));
     }
     if (method !== "GET") assertOrigin(request);
 
@@ -159,6 +163,7 @@ async function route(request: NextRequest, { params }: Context) {
           const placed = await placeOrder(id, session.hash, verify.checkout.parse(await body(request)));
           // The rules never block an order: on any failure it simply waits for staff.
           const confirmed = await autoConfirmOrder((await storeBySlug(id)).id, placed.id).catch(() => null);
+          void notifyNewOrder(confirmed ?? placed);
           return respond(confirmed ?? placed, 201);
         }
         if (method === "GET" && subId) return respond(await trackedOrder(id, verify.uuid.parse(subId), session.hash));
